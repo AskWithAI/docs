@@ -1,0 +1,126 @@
+---
+title: "Receipts and data labels"
+description: "Every decision comes back with a receipt that explains itself in three steps, and every number carries a label saying whether it is simulated, recorded or live."
+---
+
+Every decision returns a **receipt**: the answer, one plain sentence saying how it was reached, the time it took, and what it cost. The receipt is written by plain code from the routing facts. No model writes it.
+
+Every number AskWithAI shows also carries a label saying where it came from, so you never mistake a demo number for a real one.
+
+## Example: the $240 monitor refund
+
+Here is the receipt card for the Payment Refund template's recorded run:
+
+| Part | What it says |
+| --- | --- |
+| Answer | `approve_refund`: **approve** · RECORDED |
+| Summary | The reasoning model answered approve; the fast model alone was too risky here. |
+| 1. Quick check | The fast model was 89% sure of its answer. |
+| 2. Cost check | A mistake here would likely cost about $26, more than asking the reasoning model ($0.015), so AskWithAI asked. |
+| 3. Second look | The reasoning model answered approve. |
+| Time and cost | About 1.7 seconds in total, with the cost of each call and its basis |
+
+The dollar amount in the cost check uses the calibrated probability, so it can differ a little from the raw 11% × $240. The raw routing numbers are one click away.
+
+## What is on a receipt
+
+In the API response, `receipt` holds:
+
+- `summary`: one plain sentence.
+- `explanation`: `quickCheck`, `costCheck`, `secondLook` and `answer` — the same three steps the screens show. Each question under `receipt.questions.<key>` also has its own explanation.
+- Per question: who answered, the path (for example `fast_then_reasoning`), raw and calibrated probability, expected loss now and after each higher tier, the unsure band, and the reason.
+- Per tier call: model, latency, cost, and cost basis.
+- `budget`: the spend limit that applied, if any.
+- `evidence` and `citations` when a tier gathered facts or quoted sources.
+- `source`: `synthetic`, `recorded` or `live` — the data label.
+
+When a question uses `signals` and `combine`, the receipt also includes `signals` (each check's probability), `facts` (any deterministic `when` checks), `combineRule`, and `combineNote`.
+
+```json
+{
+  "decisions": {
+    "approve_refund": {
+      "answer": "approve",
+      "answeredBy": "reasoning",
+      "pRaw": 0.89,
+      "pCalibrated": 0.89,
+      "expectedLossNow": 26.4,
+      "path": "fast_then_reasoning"
+    }
+  },
+  "receipt": {
+    "explanation": {
+      "quickCheck": "The fast model was 89% sure of its answer.",
+      "costCheck": "A mistake would likely cost about $26, more than a second opinion.",
+      "secondLook": "The reasoning model answered approve."
+    },
+    "source": "recorded"
+  }
+}
+```
+
+## Cost basis
+
+Every tier call has a `costBasis`, so an unknown cost is never shown as $0.
+
+| Basis | Meaning | Example |
+| --- | --- | --- |
+| `reported` | The provider said what it charged, or nothing was spent | A demo answer, $0 |
+| `estimate` | Token counts times a known list price, or the tier's configured price | The fast model at a fraction of a cent |
+| `unknown` | No usage reported, an unpriced model, or a call that failed after it may have been billed | A call cut off by a crash |
+
+A decision's `costUsd` is `null` when any call's cost is unknown, and `costUnknownCalls` says how many. Behind the scenes an unknown call is booked at the tier's configured price against spend limits, so a cap is never under-counted.
+
+## The three data labels
+
+| Label | API value | Where it comes from | Counts in statistics? |
+| --- | --- | --- | --- |
+| **SIMULATED** | `synthetic` | Demo models made it up, because the input is not in a template's recorded run | No |
+| **RECORDED** | `recorded` | A real run captured once on a template's practice cases | No, but benchmarks may use it to show real trade-offs |
+| **LIVE** | `live` | Real traffic from your workspace with demo mode off | Yes |
+
+In a new workspace, trying the template's `ord-10` input replays the recorded answer (RECORDED). Changing the order id to `ord-11-review` makes it a new input, so the demo model answers (SIMULATED).
+
+Two more rules keep numbers honest everywhere:
+
+- A rate is never shown below **20 decisions**. The screen says what will fill it instead.
+- Every rate comes with its **sample size**: "81% of 1,204 decisions".
+
+## Citations and evidence are supporting material
+
+A reasoning tier may return quotes as citations, and an evidence tier may return items it gathered. Both appear on the receipt, but neither is proof:
+
+- AskWithAI limits their size but does not check a quote against your source material.
+- Citations never affect routing or labels.
+- Your app must verify a quote before acting on it.
+
+<Warning>
+  A citation can quote caller input, so treat it as untrusted until your app checks it against the source.
+</Warning>
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Reading a demo number as a real result | Check the label; only LIVE counts in statistics |
+| Treating an unknown cost as free | Unknown is shown as unknown, never $0 |
+| Expecting the receipt to be written by the model | Plain code writes it from routing facts |
+| Acting on a citation as if it were verified | Verify quotes against your source |
+| Comparing rates from tiny samples | Require at least 20 decisions and read the sample size |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="How a decision is made" icon="diagram-project" href="/how-it-works">
+    The ladder behind the receipt's three steps.
+  </Card>
+  <Card title="Routing" icon="route" href="/routing">
+    The expected-loss numbers the cost check reports.
+  </Card>
+  <Card title="Production safety" icon="shield-halved" href="/production-safety">
+    What the receipt's budget and drift fields mean in production.
+  </Card>
+  <Card title="Measured results" icon="chart-line" href="/measured-results">
+    Real numbers, each with its sample size and interval.
+  </Card>
+</CardGroup>

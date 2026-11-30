@@ -1,0 +1,89 @@
+---
+title: "Glossary"
+description: "Every term AskWithAI uses, in plain words, with an example for each."
+---
+
+AskWithAI uses one set of words everywhere: the screens, the prompts your coding agent reads, and these docs. This page lists them with a short meaning and an example.
+
+If a screen and a page here ever disagree, the screen is right. Please tell us so we can fix the page.
+
+## The product
+
+| Term | Meaning | Example |
+| --- | --- | --- |
+| **AskWithAI Platform** | The signed-in website where you build, test, and watch Decision Runtimes | The dashboard you open at `askwith.ai` |
+| **Decision Runtime** | One repeated decision, with its questions, rules, mistake costs, models, versions, and history | "Payment Refund Check" |
+| **Decision API** | The address your app calls to get a decision | `POST /v1/decide/acme/payment-refund` |
+| **Control plane** | The plain code that decides, for each request, whether a second opinion is worth paying for | It escalated the $240 refund but not the $320 empty-box denial |
+| **Stage** | One page of a runtime, in the order work happens: Overview, Expert Review, Design, Test, Deploy, Improve | The Test page |
+| **Demo mode** | Every new workspace starts here: models give clearly labelled practice answers and nothing costs money | The DEMO MODE badge in the top bar |
+
+## Making a decision
+
+| Term | Meaning | Example |
+| --- | --- | --- |
+| **Question** | One thing the runtime decides, with a fixed set of answers (labels) | `approve_refund`: `approve` or `deny` |
+| **Score question** | A question answered with a level on an ordered scale, where a far miss costs more than a near miss | `causal_strength`: 0 (unrelated) to 4 (root cause) |
+| **Expected score** | On a numbered scale, the average level weighted by how likely each level is, shown with its spread | 2.0 ± 2.0 means split between 0 and 4 |
+| **Signal** | A small yes/no check the fast model answers, combined in plain code into a final answer | "Is the customer completely blocked?" |
+| **Rule** | A plain condition checked before any model, free and instant | "If amount is under $5, approve" |
+| **Tier** | One rung of the escalation ladder: rules, fast model, general model, reasoning model, council, person | `fast`, `reasoning`, `person` |
+| **Fast model** | A fast judgment model that answers small questions in milliseconds and says how sure it is | Jev, Gemini Decisions |
+| **System 1 (System One)** | Fast, intuitive judgments in milliseconds, borrowed from Daniel Kahneman's *Thinking, Fast and Slow*. In AskWithAI the fast model makes System 1 judgments and plain code turns them into decisions | Jev answering "wants money back?" at 99% |
+| **System 2 (System Two)** | Slower, deliberate reasoning used only when a mistake would cost more than asking | A reasoning model, an evidence step, a council, or a person |
+| **Second opinion (escalation)** | Asking a stronger tier because a mistake would cost more than asking | The $240 refund went to a reasoning model |
+| **Mistake cost** | What a wrong answer costs, in dollars, set per kind of mistake | A wrong approval loses `amount`; a wrong denial costs $15 |
+| **Expected loss** | The chance of being wrong times what that mistake costs | 11% × $240 ≈ $26 |
+| **Receipt** | What comes back with every answer: who answered, why, time, and cost | "The fast model was not enough, so the reasoning model answered approve." |
+| **Calibration (honest confidence)** | Whether "90% sure" is right about 90% of the time. AskWithAI measures it and corrects it | "Confidence: honest" on the scorecard |
+
+## Testing and improving
+
+| Term | Meaning |
+| --- | --- |
+| **Test cases** | Examples with a known right answer |
+| **Verified example** | A test case whose answer a person confirmed or a real outcome settled |
+| **Benchmark** | Every tier answers every test case once, then each strategy is scored |
+| **Release checks** | Rules a new version must pass before it can go live |
+| **Version** | An unchangeable snapshot of a runtime's settings. Every change makes a new candidate version |
+| **Edge cases** | Tricky cases AskWithAI writes to test your rules; only the ones models disagree on reach you |
+| **Expert Review** | Everything in a runtime that only a person can settle |
+| **Spot checks** | A stronger model quietly re-checks some confident fast answers |
+| **Outcome** | What really happened, reported later by your app or a signed webhook |
+| **Improvement** | A candidate version built from rulings and outcomes, checked on past cases |
+| **Budget pressure** | How hard a spending limit pushes toward the fast answer |
+
+## Serving modes
+
+| Mode | What it does |
+| --- | --- |
+| **Parity** | AskWithAI decides alongside your existing code and the two are compared; your code still answers |
+| **Shadow** | AskWithAI runs on real traffic and records what it would have said, without answering |
+| **Active** | AskWithAI answers; high-stakes or uncertain cases can still pause for a person |
+
+## Data labels
+
+| Label | Meaning |
+| --- | --- |
+| **SIMULATED** | Made up by demo models. Never counts in statistics |
+| **RECORDED** | Replayed from a real run captured on a template's practice cases |
+| **LIVE** | Real traffic from your workspace with demo mode off. The only data that counts in statistics |
+
+See [Receipts and data labels](/receipts-and-data-labels) for how each label appears.
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="How it works" icon="diagram-project" href="/how-it-works">
+    The whole flow, from one request to one receipt.
+  </Card>
+  <Card title="System One and System Two" icon="brain" href="/system-one-and-system-two">
+    The two kinds of thinking AskWithAI combines.
+  </Card>
+  <Card title="Platform stages" icon="layer-group" href="/platform-stages">
+    Overview, Expert Review, Design, Test, Deploy, and Improve.
+  </Card>
+  <Card title="Measured results" icon="chart-line" href="/measured-results">
+    What the numbers show, with sample sizes and intervals.
+  </Card>
+</CardGroup>

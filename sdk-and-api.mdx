@@ -1,13 +1,23 @@
 ---
-title: "SDK, CLI & Decision API"
-description: "Integrate AskWithAI into TypeScript apps with @askwithai/sdk, operate runtimes from the terminal with askwithai, or call the HTTP Decision API directly."
+title: "SDK, CLI and Decision API"
+description: "Call AskWithAI from TypeScript with @askwithai/sdk, operate runtimes from the terminal with askwithai, or call the HTTP Decision API from any language."
 ---
 
 Pick the interface that fits your stack. All three talk to the same Decision API and use the same scoped `ASKWITHAI_API_KEY`.
 
+| Interface | Best for |
+| --- | --- |
+| **TypeScript SDK** | Typed answers, schema checks, a fake server for tests |
+| **`askwithai` CLI** | Setup, versions, replay, reviews, and CI |
+| **Decision API** | Any language, any HTTP client |
+
 ## TypeScript SDK (`@askwithai/sdk`)
 
-`@askwithai/sdk` provides a typed client, Zod-validated decisions with `createDecision`, receipt formatting, and a faux server (`@askwithai/sdk/testing`) for fast local tests.
+```bash
+pnpm add @askwithai/sdk   # or: npm install @askwithai/sdk
+```
+
+Node 22 or later. The SDK wraps the Decision API, checks answers against a schema you write, and includes a fake server so tests never touch the network.
 
 ### Direct client call
 
@@ -26,9 +36,9 @@ const decision = await askwithai.decide("acme/payment-refund", {
 console.log(formatReceipt(decision).join("\n"));
 ```
 
-### Typed decisions with Zod
+### Typed decisions
 
-Use `createDecision` to validate answers at runtime and get full TypeScript inference:
+`createDecision` gives you a typed function. Answers are checked against your Zod (or similar) schema, and `final` tells you whether a person or a fact is still pending.
 
 ```ts
 import { AskWithAI, createDecision } from "@askwithai/sdk";
@@ -41,57 +51,108 @@ export const checkRefund = createDecision(askwithai, {
   schema: z.object({
     approve_refund: z.enum(["approve", "deny"]),
   }),
+  escalateIf: (input) => input.amount > 10_000, // plain code: escalate past the fast tier for this call
 });
 
-const { answers, decision } = await checkRefund(order, {
-  traceId: order.order_id,
+await checkRefund.verify(); // at start-up: fails if the schema's labels differ from the live version
+
+const { answers, final, decision } = await checkRefund(order, { traceId: order.order_id });
+if (final && answers.approve_refund === "approve") await issueRefund(order);
+```
+
+- A call waits up to 25 seconds for a decision that is still running; set `waitForMs` to change it.
+- `serving: "parity" | "shadow"` narrows the runtime's serving mode for one call.
+- **Shadow adoption with existing code:** `checkRefund(input, { legacy: () => oldDecider(input) })` returns your old decider's answer and sends the same input in shadow, so AskWithAI records what it would have answered. If AskWithAI cannot be reached, the legacy answer still returns.
+
+### Methods
+
+| Group | Methods |
+| --- | --- |
+| Decisions | `decide`, `getDecision`, `waitForDecision`, `answerInput`, `resumeDecision`, `reportOutcome`, `eraseDecision`, `purge`, `compare` |
+| Runtimes | `listRuntimes`, `getRuntime`, `createRuntime`, `patchRuntime`, `setServingMode`, `listDecisions`, `stats`, `scorecard`, `workspace` |
+| People | `expertReview`, `listReviews`, `settleReview` |
+| Versions and testing | `push`, `check`, `exportPackage`, `listVersions`, `promoteVersion`, `replay`, `compareModels`, `listComparisons`, `getComparison` |
+| Learning | `learn`, `listLearned`, `decideLearned` |
+| Templates | `listTemplates`, `useTemplate`, `evaluateTemplate`, `listModels` |
+
+Errors are `AskWithAIError` with `status`, `code` and the request id.
+
+### Tests without a server
+
+```ts
+import { createFauxAskWithAI } from "@askwithai/sdk/testing";
+
+const faux = createFauxAskWithAI({
+  runtimes: { "acme/payment-refund": { questions: [] } },
+});
+const askwithai = new AskWithAI({
+  apiKey: "wai_test_...",
+  baseUrl: faux.url,
+  fetch: faux.fetch,
 });
 ```
 
-<Card title="What is an idempotencyKey?" icon="key">
-  A unique ID you attach to a request (like an `order_id`). If your app retries the same call after a network hiccup, AskWithAI returns the original decision instead of running the models twice.
-</Card>
+The fake server answers decisions, outcomes, reviews, input answers, runtimes, serving modes and the drop-in endpoints, in process. Answers are stable and marked `synthetic`. `reviewWhen`, `inputWhen` and `answer` let a test force a person review, an input request or a specific label.
 
 ## The `askwithai` CLI
 
-The `askwithai` command ships with `@askwithai/sdk` and covers the full Decision API from your terminal or CI pipeline.
+The CLI ships with the SDK and covers the full Decision API. Two generic commands read the live API description, so they reach endpoints added after your CLI was released.
 
 | Command | What it does |
 | --- | --- |
-| `npx askwithai init` | Reads your workspace and prints next steps for your setup |
-| `npx askwithai push <dir> --runtime <owner/name>` | Uploads a runtime package as a new candidate version |
-| `npx askwithai mode <owner/name> <parity\|shadow\|active>` | Changes how live traffic is served |
-| `npx askwithai decide <owner/name> --input '<json>'` | Runs a single decision and prints the answer and receipt |
-| `npx askwithai status <owner/name>` | Prints the runtime's Fast, Accurate, and Improving scorecard |
-| `npx askwithai replay --runtime <owner/name> --version <n>` | Replays a candidate version against past traffic before release |
-| `npx askwithai outcome <decisionId> --labels '<json>'` | Reports what really happened on a past decision |
-| `npx askwithai endpoints` | Lists every live API endpoint from the server's OpenAPI spec |
+| `askwithai endpoints [--grep text]` | Lists every method, path and summary from the live API description |
+| `askwithai call <METHOD> <path> [--body '<json>']` | Calls any endpoint directly, with your key attached |
 
-## Decision API (HTTP)
+Add `--json` to any command for the raw response. Exit codes: `0` success, `1` a failed check or API error, `2` bad usage or a missing key.
 
-Call any runtime from Python, Go, Ruby, or any HTTP client using a Bearer token.
+### Decisions and outcomes
 
-### `POST /v1/decide/{owner}/{runtime}`
+| Command | What it does |
+| --- | --- |
+| `askwithai decide <owner/slug> --input '<json>'` | Makes a decision; supports `--version`, `--escalate`, `--serving`, `--wait-ms`, `--trace-id`, `--idempotency-key` |
+| `askwithai status <decisionId>` | Fetches a decision and its timeline |
+| `askwithai status <owner/slug> [--window 7d]` | Prints the Fast, Accurate and Improving scorecard |
+| `askwithai outcome <decisionId> --labels '<json>'` | Reports what really happened |
+| `askwithai input <decisionId> --field f --value v` | Supplies a missing fact |
+| `askwithai resume <decisionId> --raise-budget 5` | Resumes a decision paused by its budget |
+| `askwithai erase <decisionId>` | Erases a decision |
 
-<ParamField path="owner" type="string" required>
-  Your workspace handle (for example, `acme`).
-</ParamField>
+### Runtimes, versions and testing
 
-<ParamField path="runtime" type="string" required>
-  The Decision Runtime slug (for example, `payment-refund`).
-</ParamField>
+| Command | What it does |
+| --- | --- |
+| `askwithai init` | Prints the next steps for your starting path |
+| `askwithai push [dir] --runtime owner/slug` | Saves a package as a new candidate version |
+| `askwithai check [dir] --runtime owner/slug` | Runs the release checks without saving; exits `1` on failure |
+| `askwithai replay --runtime owner/slug --version 3 --against live` | Replays a candidate on labeled cases and prints fixed and broken flips |
+| `askwithai compare <owner/slug> --fast <models> --escalate <models>` | Compares fast and second-opinion models on the same test set |
+| `askwithai versions promote <owner/slug> <v>` | Promotes through the release checks |
+| `askwithai package <owner/slug> --version 3` | Exports a version as a package |
+| `askwithai mode <owner/slug> parity\|shadow\|active` | Changes how live traffic is served |
+| `askwithai stats <owner/slug> [--window 24h]` | Cost, escalation, realized loss, drift and shadow comparison |
 
-<ParamField header="Authorization" type="string" required>
-  Bearer token using your API key: `Bearer wai_...`.
-</ParamField>
+### Reviews, learning and setup
 
-<ParamField body="input" type="object" required>
-  The structured JSON payload your runtime's questions evaluate.
-</ParamField>
+| Command | What it does |
+| --- | --- |
+| `askwithai review list\|show\|settle <owner/runtime>` | The runtime's Expert Review queue |
+| `askwithai learn <owner/slug>` | Proposes a learned candidate version |
+| `askwithai learned list\|promote\|discard <owner/slug>` | Manages learned candidates |
+| `askwithai skill add <owner/slug>` | Installs the runtime's `SKILL.md` and typed Code Mode config into `.agents/skills/` |
+| `askwithai templates list`, `templates use <id>` | Lists and creates runtimes from templates |
+| `askwithai privacy purge --request-id x` | Erases every decision with that request id |
 
-<ParamField body="idempotencyKey" type="string">
-  Optional key to safely deduplicate retried requests.
-</ParamField>
+## The Decision API
+
+The full machine-readable description is served at `/api/v1/openapi.json`. `/v1/...` and `/api/v1/...` both work.
+
+- **Base address:** `https://api.askwith.ai` in production, `http://localhost:3700` locally.
+- **Authentication:** `Authorization: Bearer wai_...`. Only a hash of each key is stored.
+- **Scopes:** `decide`, `decisions:read`, `runtimes:read`, `runtimes:write`, `outcomes:write`, `reviews`, `privacy`.
+- **Status codes:** `200` means finished; `202` means running, waiting for a person, waiting for a fact, or paused.
+- **Retries:** send `Idempotency-Key`. An unfinished decision resumes; a finished one replays its response.
+
+### Make a decision
 
 ```bash
 curl -s "https://api.askwith.ai/v1/decide/acme/payment-refund" \
@@ -100,34 +161,115 @@ curl -s "https://api.askwith.ai/v1/decide/acme/payment-refund" \
   -d '{
     "input": {
       "order_id": "ord-10",
-      "amount": 240,
       "item": "27-inch 4K monitor",
+      "amount": 240,
       "days_since_purchase": 34,
       "reason": "Factory defect under 1-year warranty."
-    },
-    "idempotencyKey": "ord-10"
+    }
   }'
 ```
 
-### Reporting real outcomes
-
-Send real-world results to `POST /v1/decisions/{id}/outcome` once a decision's outcome is known:
-
-```bash
-curl -s "https://api.askwith.ai/v1/decisions/dec_123/outcome" \
-  -H "Authorization: Bearer $ASKWITHAI_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"labels": {"approve_refund": "approve"}}'
+```json
+{
+  "id": "dec_...",
+  "status": "decided",
+  "path": "fast_then_reasoning",
+  "decisions": {
+    "approve_refund": { "answer": "approve", "answeredBy": "reasoning" }
+  },
+  "receipt": {
+    "summary": "The reasoning model answered approve; the fast model alone was too risky here.",
+    "source": "live"
+  },
+  "costUsd": 0.00027,
+  "latencyMs": 1693
+}
 ```
 
-<ResponseField name="decision.id" type="string">
-  Unique identifier for the recorded decision. Save this to attach outcomes later.
-</ResponseField>
+<ParamField body="input" type="object" required>
+  The structured JSON payload your runtime's questions evaluate.
+</ParamField>
 
-<ResponseField name="decisions" type="object">
-  Map of question names to their resolved answers (for example, `approve_refund.answer`).
-</ResponseField>
+<ParamField body="version" type="string">
+  Pin a version, for example `acme/payment-refund@v3`.
+</ParamField>
 
-<ResponseField name="receipt" type="object">
-  Full explanation of how the decision was reached: path taken (`fast_only`, `fast_then_reasoning`, etc.), latency, cost, and plain-language reason.
-</ResponseField>
+<ParamField body="serving" type="string">
+  `parity` or `shadow` to narrow the runtime's mode for this call. `active` is refused.
+</ParamField>
+
+<ParamField body="waitForMs" type="number">
+  Wait in the request for a running decision, up to 25,000 ms.
+</ParamField>
+
+### Endpoints
+
+**Decisions**
+
+| Method and path | What it does |
+| --- | --- |
+| `POST /v1/decide/{owner}/{runtime}` | Make a decision |
+| `POST /v1/decide/{owner}/{runtime}/batch` | Decide or filter up to 1,000 items with a shared budget |
+| `GET /v1/batches/{id}` | Batch status and results |
+| `POST /v1/batches/{id}/outcomes` | Report outcomes for many items at once |
+| `GET /v1/decisions/{id}` | The record, timeline, step journal and outcomes |
+| `POST /v1/decisions/{id}/compare` | Three lanes for one decision |
+| `POST /v1/decisions/{id}/input` | Supply a missing fact |
+| `POST /v1/decisions/{id}/resume` | Resume a decision paused by budget |
+| `POST /v1/decisions/{id}/outcome` | Report what really happened |
+| `POST /v1/decisions/{id}/test-case` | Save a decision with its right answer into a test set |
+| `DELETE /v1/decisions/{id}`, `POST /v1/privacy/purge` | Erase a decision, or every decision with a request id or input hash |
+
+**Runtimes, versions and quality**
+
+| Method and path | What it does |
+| --- | --- |
+| `GET/POST /v1/runtimes`, `GET/PATCH /v1/runtimes/{owner}/{runtime}` | List, create, rename or change the serving mode |
+| `GET .../decisions`, `GET .../stats` | Decisions, cost, escalation, realized loss, shadow comparison |
+| `GET .../scorecard` | The Fast, Accurate and Improving cards as data |
+| `GET .../reviews` | Everything in Expert Review, money at stake first |
+| `GET/POST .../versions`, `POST .../versions/{v}/promote` | Versions and promotion |
+| `POST .../versions/{v}/replay` | Replay on labeled cases |
+| `GET .../package`, `POST .../check` | Export a version as a package; run the release checks without saving |
+| `POST .../evaluate` | Benchmark the live version on a template's cases |
+| `GET/POST .../comparisons` | Compare models |
+| `GET/POST .../stress-tests` | Edge cases |
+| `POST .../learn`, `GET .../learned` | Learned candidates |
+| `POST .../connectors/{id}/events` | Signed webhooks turned into outcomes |
+| `GET .../skill.md` | A `SKILL.md` for coding agents about this runtime |
+
+**Getting started and agents**
+
+| Method and path | What it does |
+| --- | --- |
+| `GET /v1/templates`, `POST /v1/templates/{id}/use` | List templates; create a runtime from one |
+| `GET /v1/workspace` | Workspace handle, demo mode and starting path |
+| `POST /api/mcp` | The MCP server |
+| `GET /llms.txt`, `GET /SKILL.md`, `GET /agents/<agent>.md` | Texts for coding agents; no credential, no data |
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Hard-coding the runtime name in many places | Read it from configuration; pin a version only when you mean to |
+| Ignoring `status: 202` | Poll, wait with `waitForMs`, or receive the signed webhook |
+| Treating a `422` as a model failure | The input did not match the schema; no model was called |
+| Using one key for everything | Create a key per scope and per environment |
+| Reporting outcomes with unknown labels | Labels must belong to the runtime's questions |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Batch decisions" icon="layer-group" href="/batch">
+    One runtime across many items with a shared escalation budget.
+  </Card>
+  <Card title="Code Mode and MCP" icon="code" href="/code-mode-and-mcp">
+    Decision Runtimes as a judgment primitive inside agent scripts.
+  </Card>
+  <Card title="Connect your agent" icon="plug" href="/connect-your-agent">
+    Install the skills and connect the MCP server.
+  </Card>
+  <Card title="Receipts and data labels" icon="receipt" href="/receipts-and-data-labels">
+    Read the response fields and their data labels.
+  </Card>
+</CardGroup>

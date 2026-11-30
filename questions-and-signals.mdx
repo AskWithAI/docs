@@ -1,0 +1,191 @@
+---
+title: "Questions and signals"
+description: "How to design a decision so a fast model answers sharply: small yes/no checks, exact facts in plain code, priorities in combine rules, and a loop for fixing wrong cases."
+---
+
+A Decision Runtime is only as good as its questions. This page is about writing them so the fast model is sure more often, fewer cases need a second opinion, and the receipt shows exactly which check drove the answer.
+
+The rule of thumb: **ask small, focused judgments — not whole policies.**
+
+## Ask small judgments, not whole policies
+
+A fast System One model answers direct questions about messy input very well. It answers multi-step reasoning badly.
+
+| Good question | Bad question |
+| --- | --- |
+| "Does the customer want money back?" | "Pick the right support action using these six rules" |
+| "Did production go down or become unusable?" | "Read this policy and decide the severity" |
+| "Does this report an unauthorized charge?" | "Weigh the evidence and explain your reasoning" |
+
+If a question needs a paragraph of policy to answer, it is a System Two job, not a signal.
+
+## Keep exact math in plain code
+
+Never ask a model "Is the amount $25 or less?" or "Is the subscription active?" The model may guess. Plain code never does.
+
+Put exact input checks in `combine` (`when`) or in pre-model `rules`:
+
+```yaml
+rules:
+  - when: { field: amount, op: lte, value: 5 }
+    answer: { approve_refund: approve }
+```
+
+Rules run before any model, cost nothing, and settle the case instantly.
+
+## Priorities live in plain code
+
+If two conditions conflict, the priority belongs in code where you can read and test it — not inside one large prompt.
+
+`combine` rules are evaluated in order. The first matching rule wins. A `default` catches the rest.
+
+```yaml
+combine:
+  - question: action
+    rules:
+      - { all: { reports_unauthorized: true }, answer: fraud_team }
+      - { all: { wants_money_back: true }, answer: refund }
+      - { all: { product_broken: true }, answer: technical }
+    default: answer
+```
+
+That order is a policy you can see, review and change.
+
+## Signals: the fast model's yes/no checks
+
+A **signal** is one small yes/no question the fast model answers. Signals are sent in one batched call and come back as calibrated probabilities.
+
+```yaml
+signals:
+  - key: reports_unauthorized
+    prompt: Does the customer report a charge or account change they did not authorize?
+  - key: wants_money_back
+    prompt: Does the customer want money back?
+  - key: money_is_tight
+    prompt: Does the customer say money is tight or a fee will cause hardship?
+```
+
+Good signals describe a **judgment**, not a lookup. If the answer is already in the input, use a rule instead.
+
+## Combine: turning checks into an answer
+
+`combine` puts signals together in priority order. Each rule can use `all`, `any`, `when`, `answer` and a short `note`.
+
+```yaml
+combine:
+  - question: severity
+    rules:
+      - { all: { blocked_no_workaround: true }, answer: sev1 }
+      - { all: { production_down: true }, answer: sev2 }
+      - { all: { product_broken: true }, answer: sev3 }
+    default: sev4
+```
+
+A combined question keeps its own calibration, cost matrix, release checks and outcomes. You never need fake mistake costs on individual signals.
+
+<Note>
+  **Routing runs on the combined answer.** If one check already settles the question, an uncertain check that cannot change the result is skipped. That is why splitting a policy into signals often *reduces* escalation instead of increasing it.
+</Note>
+
+## Mixing judgments with exact facts
+
+Many decisions combine soft judgments from text with exact facts from a database. Use `when` inside a `combine` rule to check exact input fields alongside signals:
+
+```yaml
+combine:
+  - question: action
+    rules:
+      - { all: { reports_unauthorized: true }, answer: fraud_team }
+      - all: { wants_money_back: true }
+        when:
+          - { key: claim_eligible, field: claim_eligible, op: eq, value: true }
+          - { key: amount_lte_25, field: amount, op: lte, value: 25 }
+        answer: refund_now
+      - all: { wants_money_back: true, money_is_tight: true }
+        when:
+          - { key: fee_on_file, field: fee_on_file, op: eq, value: true }
+        answer: waive_fee
+    default: answer
+```
+
+Plain code evaluates every `when` fact as exact true or false before the fast model runs. Checks reachable only through rules whose facts are false are skipped. If a `when`-only rule already matches, the fast model is not called at all.
+
+## Per-request choices
+
+Most questions have fixed answers (`labels: [...]`). When the candidate choices change on every request — graph edges, candidate database records, tools from an external service — a question can opt into per-request choices with `optionsFrom`.
+
+```yaml
+questions:
+  - key: next_edge
+    type: pick_one
+    prompt: Which outgoing edge is most likely to lead to the answer?
+    optionsFrom: input.edges
+    allowNone: true
+    maxOptions: 20
+
+dynamicCosts:
+  next_edge:
+    wrongChoice: 25
+    falseNone: 40
+    falseMatch: 15
+```
+
+- Pre-filter candidates in your app before calling AskWithAI. Fast models are sharpest on small lists.
+- Turn on `allowNone: true` when no candidate may fit. An empty list with `allowNone` answers `"none"` immediately, without a model call.
+- Use `dynamicCosts` instead of `costMatrix`: `wrongChoice`, plus `falseNone` and `falseMatch` when `allowNone` is enabled.
+
+## When to escalate instead of adding more checks
+
+Do not split everything. If a case genuinely needs subtle context, conflicting evidence, or intent on a high-value decision, keep the checks simple, let the fast tier report uncertainty, and let the router escalate to a reasoning model or a person.
+
+More checks are not always better. A check that only makes sense after reading policy is a sign the decision belongs in System Two.
+
+## The loop when a case is wrong
+
+<Steps>
+  <Step title="Save the case">
+    Save the wrong decision with its expected label into a test set, or report its real outcome. Saving the same decision again updates the label in place.
+  </Step>
+  <Step title="Look at what it points to">
+    The **Improve** stage attributes settled misses to a specific check or rule. It can propose a targeted note on a signal, a `when` guard on a rule, or a reordering of `combine` rules.
+  </Step>
+  <Step title="Push a candidate version">
+    Push or review the candidate, then replay it against past settled cases, checking that the fixed case passes without breaking older ones.
+  </Step>
+  <Step title="Run the release checks">
+    Promote only when the release checks pass. A version that has not been measured is never approved silently.
+  </Step>
+</Steps>
+
+```bash
+npx askwithai push ./payment-refund --runtime acme/payment-refund --note "warranty rule"
+npx askwithai replay --runtime acme/payment-refund --version 2 --against live --since 24h
+npx askwithai check ./payment-refund --runtime acme/payment-refund
+```
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| One large `pick_one` prompt for a multi-step policy | Split into signals and combine them in code |
+| Asking a model to compare numbers or dates | Use `when` or a pre-model rule |
+| Putting mistake costs on signals | Put them on the final question |
+| Splitting a decision into dozens of checks | Keep subtle, high-stakes cases for System Two |
+| Editing a signal prompt without re-benchmarking | A prompt change invalidates the fast-tier fingerprint; run a fresh benchmark |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Score questions" icon="ranking-star" href="/score-questions">
+    When the answers have an order, use a numbered scale so near misses cost less.
+  </Card>
+  <Card title="Routing" icon="route" href="/routing">
+    How combined answers and expected loss decide when to escalate.
+  </Card>
+  <Card title="Testing" icon="flask" href="/testing">
+    Benchmarks, release checks, model comparisons and edge cases.
+  </Card>
+  <Card title="Outcomes and learning" icon="arrow-trend-up" href="/outcomes-and-learning">
+    Turn rulings and real outcomes into a checked candidate version.
+  </Card>
+</CardGroup>

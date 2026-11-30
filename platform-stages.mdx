@@ -1,0 +1,142 @@
+---
+title: "Platform stages"
+description: "The six stages of a Decision Runtime — Overview, Expert Review, Design, Test, Deploy and Improve — and what each one is for."
+---
+
+A runtime in the AskWithAI Platform has one page per stage, in the order work happens. The side navigation follows that order, and a dot on a stage means something waits there.
+
+| Stage | Address | What you do there |
+| --- | --- | --- |
+| **Overview** | `/platform/runtimes/{slug}` | See where the runtime stands and what to do next |
+| **Expert Review** | `.../review` | Settle the cases only a person can settle |
+| **Design** | `.../design` | Write questions, checks and rules; set mistake costs, models and privacy |
+| **Test** | `.../test` | Run benchmarks, release checks, model comparisons and edge cases |
+| **Deploy** | `.../live` | Serve real traffic, watch spot checks, control spending |
+| **Improve** | `.../improve` | Turn rulings and outcomes into a checked version |
+
+Each screen shows a name, one short line, the number that matters, and the next action. Definitions are one hover away, and details one click away.
+
+## Overview: where does this runtime stand?
+
+Before real traffic, the Overview lists setup steps grouped by stage, each checked against real state — "Send a test request", "Give your coding agent the Skill file", "Promote a version that passed its release checks".
+
+Once real (not demo) traffic arrives, the setup steps step aside for three cards, each one a promise the product makes.
+
+| Card | What it says | Where the number comes from |
+| --- | --- | --- |
+| **Fast** | The share of decisions the fast model answered alone, cost per 1,000, and 95th-percentile time | Live decisions in the last 7 days |
+| **Accurate** | "Confidence: honest" or "Confidence: overconfident", and how many spot checks disagree and wait for a person | Live answers whose right answer is known |
+| **Improving** | How many rulings and outcomes became test cases, and how many improvements passed all their checks | Test cases and proposed improvements in the last 7 days |
+
+The rules behind the numbers:
+
+- **Only live decisions count.** Demo and recorded calls never fill a card. Each card shows a SIMULATED, RECORDED or LIVE label.
+- **No rate below 20.** A card without at least 20 decisions (or 20 checked answers) says what will fill it.
+- **Honest confidence has a definition.** On checked answers, the fast model's average stated confidence is within 5 points of the share it got right.
+
+A line above the cards, "Since you were here", lists up to three changes since your last visit.
+
+## Expert Review: the cases only a person can settle
+
+Expert Review is one list of everything that needs a human, sorted by money at stake, then deadline. A person's answer goes back to the agent right away and becomes a verified test case.
+
+The six kinds of item:
+
+| Kind | Label on screen | Settled with |
+| --- | --- | --- |
+| A label review | Needs your ruling | Pick an answer, or settle through the API |
+| A missing fact | Needs a fact | Type it, or supply it through the API |
+| Your rules disagree | Your rules disagree | In the Platform |
+| A spot check disagreed | A spot check disagreed | In the Platform, only if you know the right answer |
+| Traffic changed | Traffic changed | Nothing to settle; links to spot checks |
+| Improvement ready | Improvement ready | Release or discard it |
+
+Only a signed-in person settles a label review, never a model and never the Assistant. See [Expert Review](/expert-review).
+
+## Design: write the decision
+
+Design is where you write the questions, yes/no checks and rules, set mistake costs, choose models, and set privacy.
+
+- Paste existing if/then rules and get them back as plain-code rules.
+- See each `combine` rule's `when` conditions alongside its checks.
+- Set mistake costs per kind of mistake, including formulas over the input.
+- Open `runtime.yaml` in a drawer for the full definition.
+
+Saving never changes live traffic. Every edit creates an unchangeable **candidate version**.
+
+## Test: prove it before it goes live
+
+Test holds the tools that measure a version:
+
+| Tool | What it answers |
+| --- | --- |
+| **Test sets** | Which examples have a known right answer? |
+| **Benchmark** | What would each strategy have cost on these cases? |
+| **Trade-offs** | What if mistakes cost more, or less? |
+| **Compare models** | Which fast model and second-opinion model should this runtime use? |
+| **Edge cases** | Which tricky cases near my rule boundaries do models disagree on? |
+
+A benchmark answers every case once per tier, then scores the fast model alone, a stronger model alone, and AskWithAI routing on mistake cost, compute, escalation share and speed. See [Testing](/testing).
+
+## Deploy: run it in production
+
+Deploy is where the runtime serves real traffic. See [Serving modes](/serving-modes) and [Production safety](/production-safety).
+
+- **How traffic is served:** parity, shadow or active.
+- **Decisions:** every request with its receipt, filterable, including where shadow and served answers disagree.
+- **Spot checks:** a stronger model quietly re-checks a sample of confident fast answers.
+- **Spend limits:** per decision and per day, with a receipt field saying which applied.
+- **Routing flow:** how requests moved through the ladder.
+- **Activity:** the whole workspace, when you run more than one runtime.
+
+## Improve: make the next version better
+
+Improve turns cases settled by a person or a real outcome into a candidate version.
+
+- The latest change in one sentence.
+- Outcome connectors that turn signed webhooks into outcomes with no code.
+- Learned candidates with their replay and release checks.
+- Every version with a side-by-side diff of what changed.
+
+A candidate that touches a high-cost answer needs a person's approval. An API key cannot give it. See [Outcomes and learning](/outcomes-and-learning).
+
+## Getting started and going live
+
+A new workspace goes to a short guided start: three questions — what kind of decision, how it is decided today, and what a mistake costs. Plain code picks a starting point from your answers.
+
+| How the decision is decided today | You land on |
+| --- | --- |
+| A decision model | Deploy, set to parity |
+| A reasoning model | Test |
+| Hand-written rules | Design, with the paste box open |
+| People | Expert Review (the runtime gets a person tier) |
+| None of these | Overview, ready to send a test request |
+
+Everything starts in demo mode, so nothing costs money until you go live. The **Go live** drawer walks through adding model keys, turning off demo mode with one real call, and connecting your app.
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Reading a demo card as a real result | Check the label; only LIVE counts |
+| Editing a live version in place | Save a candidate and promote it through the release checks |
+| Settling an Expert Review item with an API key when it needs a person | Sign in; high-stakes rulings need a person |
+| Going live before measuring | Run a benchmark and the release checks first |
+| Ignoring spot-check disagreements | They are early warnings; investigate the cluster |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Testing" icon="flask" href="/testing">
+    Benchmarks, release checks, model comparisons, trade-offs and edge cases.
+  </Card>
+  <Card title="Expert Review" icon="user-check" href="/expert-review">
+    The six kinds of item and how a ruling becomes a test case.
+  </Card>
+  <Card title="Serving modes" icon="toggle-on" href="/serving-modes">
+    Parity, shadow and active, plus drop-in endpoints for existing clients.
+  </Card>
+  <Card title="Outcomes and learning" icon="arrow-trend-up" href="/outcomes-and-learning">
+    How real results become a checked candidate version.
+  </Card>
+</CardGroup>

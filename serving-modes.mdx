@@ -1,0 +1,109 @@
+---
+title: "Serving modes"
+description: "Adopt AskWithAI without changing a single answer: parity, then shadow, then active, plus drop-in endpoints for existing Jev, Gemini Decisions and OpenRouter clients."
+---
+
+If your app already calls a decision model, you can adopt AskWithAI the way you would adopt a model router: change the base address and the key, and nothing else. The **serving mode** then decides what your callers get.
+
+The mode belongs to the runtime, so you can switch it at any time with no release and no code change.
+
+## The three modes
+
+| Mode | What the caller gets | What else happens |
+| --- | --- | --- |
+| `parity` | The first fast tier's own answer: its most likely label and raw probabilities. No rules, no calibration, no escalation. | The decision is recorded with a receipt, so outcomes can be reported and stats start filling in. |
+| `shadow` | The same answer as `parity`. | A background job runs full routing on the same input and stores it as `shadowResult`, so you can compare. |
+| `active` (default) | The routed answer: rules, calibration, and escalation when a mistake would cost more than asking. | Spot checks and canaries run as usual. |
+
+Parity skips rules because your earlier setup had no AskWithAI rules; anything else would change answers. Parity also ignores a request to escalate, because the caller asked for the provider's own answer.
+
+## Example: parity, shadow, active
+
+```bash
+npx askwithai mode acme/payment-refund parity   # same answers as before, now with receipts
+npx askwithai mode acme/payment-refund shadow   # also record what routing would answer
+npx askwithai decisions list acme/payment-refund --disagree
+npx askwithai mode acme/payment-refund active   # serve routed answers
+```
+
+In the Platform, the same switch is in the **Deploy** stage, with a confirmation before going active.
+
+## Shadow details
+
+- The input is kept encrypted for at most 15 minutes while the background job runs, then deleted. Shadow mode works even when inputs are not stored.
+- The job reuses the fast answer already paid for, keeps the caller's escalate flag, applies the live safety band, and never asks a person.
+- Only the extra calls are billed, as `shadow_serve`.
+- A sample rate (default 100%) sets the share of calls that get a shadow run. Shadow runs share the runtime's daily shadow budget with spot checks; once it is spent, decisions are still served but have no `shadowResult`.
+
+## Changing the mode
+
+`PATCH /v1/runtimes/{owner}/{runtime}` with `{ "servingMode": "shadow" }`. The runtime records who changed it and when, and the change is written to the runtime's event log. An unknown mode is refused before anything is written.
+
+**A request may narrow the mode, never widen it.** A decision call can ask for `serving: "parity"` or `"shadow"`, and the compatible endpoints take an `AskWithAI-Serving` header. Asking for a lower mode gives the lower one; asking for a higher one gives the runtime's own; asking for `active` is refused. A caller cannot force routed answers on a runtime its owner left in shadow.
+
+## Reading the results
+
+- `GET /v1/runtimes/{owner}/{runtime}/decisions?disagree=true` lists decisions whose shadow run answered differently from what was served.
+- `GET /v1/runtimes/{owner}/{runtime}/stats?window=24h` reports decisions by serving mode, cost per 1,000, and under `shadow`: agreement between served and routed answers, the cost of each per 1,000, and the realized loss of each for decisions with outcomes.
+
+Both need the `decisions:read` scope.
+
+## Drop-in endpoints
+
+Existing clients can keep their code and change only the base address.
+
+| Endpoint | An unmodified client of... | Sets its base address to |
+| --- | --- | --- |
+| `POST /v1/runtimes/{owner}/{runtime}/v1/systemone` | Jev or any System One client | `/v1/runtimes/{owner}/{runtime}` |
+| `POST /v1/runtimes/{owner}/{runtime}/gemini/decisions` | The Gemini Decisions API | `/v1/runtimes/{owner}/{runtime}/gemini` |
+| `POST /v1/systemone` with `model: "owner/runtime"` | OpenRouter's Decisions API | The AskWithAI address, naming the runtime as the model |
+| `GET /v1/models?output_modalities=decisions` | OpenRouter's model list | Lists the runtimes the key can call |
+
+Rules that hold for all of them:
+
+- **Questions** are matched by key or by exact instructions. A question that matches none, or has the wrong type, is refused with `422`.
+- **Input:** System One's `state` is an object; Gemini's `input` is JSON text. Either may be plain text when the runtime has exactly one text field.
+- **Keys:** `Authorization: Bearer wai_...`, or `x-goog-api-key: wai_...` as a Gemini client sends it.
+- **No person tier.** These formats cannot say "a person will answer later", so routing picks the best of the remaining tiers. Apps that want person reviews call `/v1/decide`.
+- **Every response** carries an `AskWithAI-Decision-Id` header and an `askwithai` block that provider clients ignore. The header lets an app still on its provider client report outcomes without changing its parsing.
+
+## A safe adoption order
+
+<Steps>
+  <Step title="Start in parity">
+    Change the base address and key. Callers get exactly the answers they got before, now with receipts.
+  </Step>
+  <Step title="Watch in shadow">
+    AskWithAI records what routing would have answered. Compare `--disagree` decisions and the shadow stats.
+  </Step>
+  <Step title="Go active">
+    Serve routed answers. Keep the ability to switch back to parity if anything looks wrong.
+  </Step>
+</Steps>
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Going active on day one | Start in parity, then shadow, then active |
+| Expecting parity to apply your rules | Parity returns the provider's answer; use active for routing |
+| Letting a caller force active | A request can narrow the mode, never widen it |
+| Forgetting to report outcomes in parity | Parity still records decisions, so report outcomes to fill the stats |
+| Comparing shadow answers without outcomes | Realized loss needs outcomes; disagreement alone is a lead |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Production safety" icon="shield-halved" href="/production-safety">
+    Spot checks, drift protection, spend limits and durable decisions.
+  </Card>
+  <Card title="SDK, CLI and Decision API" icon="terminal" href="/sdk-and-api">
+    The typed client, every command, and the HTTP endpoints.
+  </Card>
+  <Card title="Testing" icon="flask" href="/testing">
+    Measure a version before you serve it.
+  </Card>
+  <Card title="Platform stages" icon="layer-group" href="/platform-stages">
+    Where the serving-mode switch lives in the product.
+  </Card>
+</CardGroup>

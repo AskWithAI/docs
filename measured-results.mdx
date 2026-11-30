@@ -1,0 +1,104 @@
+---
+title: "Measured results"
+description: "What AskWithAI's first live measurement found: routing beat the best single model on routine cases and did not win on adversarial lookalikes. Every number carries its sample size and interval."
+---
+
+This page reports AskWithAI's first real measurement of routing. It is here so you can judge the idea on the same numbers we use, including the result that did not go our way.
+
+**The task.** Decide whether two records describe the same person. Merging two different people costs **$250**; missing a real match costs **$10**. Under that 25:1 cost ratio, the cost-optimal probability for merging is **96.2%**.
+
+**The setup.** 1,500 identity-resolution cases, answered live by a fast tier (Jev 1.13.0) and an escalation tier (Claude Haiku 5.5). The cases split into 400 tuning cases, a 600-case holdout, and a 500-case adversarial "hard" set of lookalike pairs. Total live spend was **$0.67**.
+
+<Info>
+  A number appears here only with its sample size and a 95% interval. Where the interval is wide, the honest reading is that we need more cases, not that the point estimate is precise.
+</Info>
+
+## The short version
+
+| Split | Did routing beat the best single model? | Why |
+| --- | --- | --- |
+| Routine holdout (`n = 600`) | **Yes** | Lower expected loss than either model alone, at less compute than the escalation model alone |
+| Adversarial hard (`n = 500`) | **No** | Calibrated Jev alone lost less than routing, because the escalation model merged lookalike pairs too eagerly |
+
+That is the whole result, and the rest of this page is the evidence behind it.
+
+## Holdout: routing won
+
+Expected loss per 1,000 decisions, with 95% bootstrap intervals, and compute per 1,000:
+
+| Strategy | Accuracy | Loss / 1,000 | Compute / 1,000 | Escalated | p95 latency |
+| --- | --- | --- | --- | --- | --- |
+| Fast tier only (Jev) | 96.5% [94.7, 97.7] | $750 [$217, $1,700] | $0.035 | 0% | 196ms |
+| Escalation model only (Haiku 5.5) | 99.0% [97.8, 99.5] | $500 [$33, $1,367] | $0.382 | 100% | 4,262ms |
+| **AskWithAI routing** | **98.5% [97.2, 99.2]** | **$150 [$67, $267]** | **$0.240** | **58.5%** | **3,732ms** |
+| Calibrated 30–90% band only | 97.0% [95.3, 98.1] | $700 [$183, $1,650] | $0.083 | 10.2% | 3,490ms |
+
+Routing lost **$150** per 1,000 decisions against **$500** for the escalation model alone and **$750** for the fast tier alone, while using **37% less compute** than the escalation model alone.
+
+Read the intervals, not just the point estimates. Routing's loss interval does not overlap the escalation model's, which is the main reason to trust the direction on this split.
+
+## Hard split: routing did not win
+
+The hard set is adversarial lookalike pairs, built to make confident mistakes expensive.
+
+| Strategy | Accuracy | Loss / 1,000 | Compute / 1,000 | Escalated | p95 latency |
+| --- | --- | --- | --- | --- | --- |
+| **Fast tier only (Jev)** | **80.2% [76.5, 83.5]** | **$1,980 [$1,640, $2,380]** | **$0.035** | **0%** | **205ms** |
+| Escalation model only (Haiku 5.5) | 93.0% [90.4, 94.9] | $3,100 [$1,080, $5,220] | $0.442 | 100% | 5,014ms |
+| AskWithAI routing | 92.0% [89.3, 94.1] | $3,200 [$1,160, $5,340] | $0.315 | 66.0% | 4,868ms |
+| Calibrated 30–90% band only | 84.2% [80.7, 87.1] | $3,020 [$1,540, $4,900] | $0.156 | 24.2% | 4,597ms |
+
+Here plain accuracy is a trap. The escalation model is **more accurate** than the fast tier (93.0% vs 80.2%), but it returns a single label without a calibrated probability, so it merges lookalike pairs too aggressively. Each false merge costs $250. Calibrated Jev alone applies the 96.2% threshold and loses **$1,980**, less than routing's **$3,200**.
+
+**This is the honest limitation of the first measurement.** Routing is not automatically better. It is better when the fast tier's calibration is good and the escalation tier does not undo it.
+
+## What the calibration check showed
+
+The fast tier's raw confidence is corrected before it is used. On the full 1,500 cases, that correction cut calibration error from **0.082 to 0.012**, and the share of confident-but-wrong answers fell to **0.389**, below the 0.50 cap. The calibration gate passed, so routing with the gate on and with it overridden give the same numbers.
+
+There is a useful lesson in the earlier, smaller run. With about 100 cases, nearly every hard-split mistake came at 80% confidence or higher, which tripped the gate and forced 100% escalation. It looked like a real failure. With 400 tuning cases, the same check passed. **The early failure was a sample-size artifact, not a modelling failure.**
+
+## The later re-score
+
+Re-scoring the same saved answers, with no new API spend, changed the picture:
+
+- On the holdout, expected loss dropped from **$150** to **$100** per 1,000 ([$33, $183]), with 99.0% [97.8, 99.5] accuracy and zero false merges.
+- On the hard split, expected loss dropped from **$3,200** to **$2,740** per 1,000 ([$1,140, $4,860]), with 91.8% [89.1, 93.9] accuracy and four false merges.
+- With a narrower unsure band, the same loss came at lower compute: **$0.217** per 1,000 on the holdout.
+- With 50 hard cases added to tuning, routing reached **$117** per 1,000 on the holdout at **$0.175** compute. On the strictly unseen hard cases (`n = 450`), it reached **$1,622** ([$867, $3,178]) against **$1,889** ([$1,533, $2,289]) for Jev alone and **$2,822** ([$956, $5,089]) for the escalation model alone.
+
+The last result beats both single models on the point estimate, but the intervals overlap at `n = 450`. Treat it as promising, not settled.
+
+## What would settle the hard split
+
+- Pair the fast tier with an escalation tier that avoids false merges on lookalike pairs, or a prompt that requires 96%+ certainty before merging under the 25:1 cost ratio.
+- Collect a few hundred real outcomes from a production decision, settled by people or confirmed by what happened, and score against those.
+
+Until then, the fair summary is: **routing won on routine cases and did not win on adversarial lookalikes.** Both are in this measurement, and both matter.
+
+## Common mistakes when reading results
+
+| Mistake | What it hides | Do this instead |
+| --- | --- | --- |
+| Comparing accuracy only | A model can be more accurate and still lose more money | Compare expected loss |
+| Quoting a point estimate | The interval may be wide enough to change the conclusion | Quote the sample size and interval |
+| Mixing splits | Routine and adversarial cases have different economics | Report each split separately |
+| Ignoring compute | A better answer at any price is not the product | Report loss and compute together |
+| Treating a re-score as new data | A re-score is the same evidence, read differently | Say so |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Routing" icon="route" href="/routing">
+    The expected-loss arithmetic behind these numbers.
+  </Card>
+  <Card title="Testing" icon="flask" href="/testing">
+    Run the same kind of measurement on your own runtime.
+  </Card>
+  <Card title="Outcomes and learning" icon="arrows-rotate" href="/outcomes-and-learning">
+    Turn real outcomes into a better version.
+  </Card>
+  <Card title="System One and System Two" icon="brain" href="/system-one-and-system-two">
+    The division of labour the numbers are testing.
+  </Card>
+</CardGroup>

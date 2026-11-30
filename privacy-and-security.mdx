@@ -1,0 +1,107 @@
+---
+title: "Privacy and security"
+description: "AskWithAI keeps only a one-way fingerprint of each input by default, holds short-lived encrypted copies when it must, and lets you erase everything linked to a decision."
+---
+
+By default AskWithAI keeps only a one-way fingerprint of each input, never the input itself. When it briefly needs an input — a person reviewing it, a spot check, a decision waiting to resume — it keeps an encrypted copy with a hard expiry and deletes it as soon as the work is done.
+
+## The privacy options
+
+| Option | Where you set it | What it gives you |
+| --- | --- | --- |
+| **Do not store inputs** (default) | Design → Models and privacy, or `runtime.yaml` | Keeps zero raw inputs. Only a SHA-256 fingerprint and the fields you mark safe for routing stay. |
+| **Fields to hide** (`redactPaths`) | Design → Models and privacy | Replaces named JSON paths (like an email or account number) with `"[redacted]"` in stored copies, test cases, human reviews and model calls. |
+| **Hide before AI models** (default) | Design → Models and privacy | Strips the redacted paths before sending inputs to external model providers. Local rules and cost formulas still see the real values. |
+| **Safe routing fields** (`retainForRouting`) | `runtime.yaml` | Marks non-sensitive fields (amount, country, plan tier) so mistake costs, drift checks and learned rules work even when inputs are not stored. |
+| **Scrubbed input on outcome** | Decision API | Lets you keep inputs private for normal traffic and send an anonymized copy only when a real outcome or mistake arrives. |
+| **Bring your own keys** | Settings and `runtime.yaml` | Routes model calls through your own provider accounts and data agreements. |
+| **Right to erasure** | Decision API | Deletes a decision, its events, outcomes, short-lived copies, and any derived test cases. |
+
+## Example
+
+Suppose a refund runtime sees sensitive customer details (`email`, `customer_name`, `reason`) alongside non-sensitive fields (`amount`, `plan_tier`).
+
+```yaml
+spec:
+  inputSchema:
+    type: object
+    required: [order_id, amount, plan_tier, email, reason]
+    properties:
+      amount: { type: number, retainForRouting: true }
+      plan_tier: { type: string, enum: [free, pro, enterprise], retainForRouting: true }
+      email: { type: string }
+      reason: { type: string }
+  redactPaths: ["$.email", "$.customer_name"]
+  privacy:
+    retainInputs: false          # do not store raw inputs on routine calls
+    redactBeforeModels: true     # strip email and customer_name before external models see them
+```
+
+During normal traffic, external models receive `{"amount": 240, "plan_tier": "pro", "email": "[redacted]", "reason": "..."}`. Once the decision finishes, `reason` and `email` are gone; AskWithAI keeps only the fingerprint, the safe routing fields, each tier's answer, and the cost.
+
+## Improving without storing everything
+
+Privacy does not block improvement:
+
+- Deterministic rules can still learn from the safe routing fields you kept.
+- Signal-combining rules can still be reordered from recorded check readings.
+- When a specific mistake is worth turning into a regression test, your app sends a scrubbed copy alongside the outcome:
+
+```bash
+curl -X POST "https://api.askwith.ai/v1/decisions/dec_123/outcome" \
+  -H "Authorization: Bearer $ASKWITHAI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "labels": { "approve_refund": "deny" },
+    "input": { "order_id": "anon-1", "amount": 240, "plan_tier": "pro", "reason": "Item returned damaged after 60 days" }
+  }'
+```
+
+AskWithAI still applies the redacted paths to that optional input as a safety net before saving it to the **Real outcomes** test set.
+
+## How short-lived copies work
+
+While a decision is unfinished, its input is kept encrypted so it can resume after a crash. That copy expires after 24 hours at most, or at the input request's deadline, and is deleted when the decision finishes. When inputs are not retained, the step journal keeps only status and cost.
+
+Evidence excerpts follow the same rule: when inputs are not retained, they are dropped from the stored receipt when the decision finishes, leaving only each item's source and hash.
+
+When a call goes to a person or is sampled for a spot check, the input is written encrypted with a hard expiry — 15 minutes for spot checks, the review deadline for reviews — and deleted when done. Reviewers see it with the redacted paths applied.
+
+<Note>
+  Citations returned by a model are supporting material, not proof, and may quote caller input. Your app must verify a quote before acting on it.
+</Note>
+
+## Erasure, keys and webhooks
+
+- **Erasure:** `DELETE /v1/decisions/{id}` and `POST /v1/privacy/purge` delete the record, its events, outcomes, retained input, short-lived payloads, reviewers' copies, and any test case made from it. Usage counters stay, because they carry no input.
+- **API keys:** random, shown once, stored as hashes, scoped and rate limited.
+- **Provider keys:** encrypted at rest and used only by tiers set to bring-your-own-key.
+- **Signed webhooks:** outbound calls carry a timestamped HMAC signature with your workspace signing secret. Failed deliveries retry on a backoff.
+- **Platform requests:** cookie calls that change state must be same-origin JSON, which a browser will not send cross-site without a preflight.
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Assuming inputs are stored | They are not by default; only a fingerprint and safe routing fields stay |
+| Redacting a field but still using it in a model prompt | Redaction applies before external models; check your rubric and checks |
+| Forgetting `retainForRouting` on key fields | Mistake costs and drift checks need those fields |
+| Expecting erasure to remove usage counters | Counters carry no input and are kept |
+| Acting on an unverified citation | Verify it against your source |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Production safety" icon="shield-halved" href="/production-safety">
+    Spot checks, spend limits and durable decisions.
+  </Card>
+  <Card title="Outcomes and learning" icon="arrow-trend-up" href="/outcomes-and-learning">
+    How scrubbed outcomes and safe fields still improve a runtime.
+  </Card>
+  <Card title="SDK, CLI and Decision API" icon="terminal" href="/sdk-and-api">
+    Erase a decision or purge by request id.
+  </Card>
+  <Card title="Platform stages" icon="layer-group" href="/platform-stages">
+    Where privacy settings live in Design.
+  </Card>
+</CardGroup>
