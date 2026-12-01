@@ -163,6 +163,40 @@ npx askwithai replay --runtime acme/payment-refund --version 2 --against live --
 npx askwithai check ./payment-refund --runtime acme/payment-refund
 ```
 
+## Example: checking an answer before anyone sees it
+
+A sales assistant listens to a call and drafts an answer card for the sales rep when the buyer asks a question. A card with a wrong claim is worse than no card, so each draft is checked before the rep sees it. The input holds the buyer's question, the draft card and the knowledge excerpts the draft was written from.
+
+```yaml
+questions:
+  - key: show_card
+    type: pick_one
+    prompt: Should this answer card be shown to the sales rep?
+    labels: [show, hold]
+
+signals:
+  - key: unsupported_claim
+    prompt: Does the card make a claim that the knowledge excerpts do not support?
+  - key: already_answered
+    prompt: Has the rep already given this answer earlier in the call?
+  - key: answers_question
+    prompt: Does the card answer the question the buyer just asked?
+
+combine:
+  - question: show_card
+    rules:
+      - { all: { unsupported_claim: true }, answer: hold }
+      - { all: { already_answered: true }, answer: hold }
+      - { all: { answers_question: true }, answer: show }
+    default: hold
+```
+
+- **The safety check comes first.** A card with an unsupported claim is held, however well it answers the question.
+- **Costs go on `show_card`.** Showing a wrong claim to a buyer costs far more than holding a good card, so a card the fast model is unsure about gets a second look, while clear cases are settled in milliseconds.
+- **Delay is a cost here too.** A card that arrives after the buyer has moved on is useless, so set `delayCostPerSecondUsd` to reflect that. See [Routing](/routing).
+
+The same shape works for other AI-written output: a summary that must not drop a detail, a merged answer where every sentence needs a source, or a reply that must stay on the topic it was asked about.
+
 ## Common mistakes
 
 | Mistake | What to do instead |

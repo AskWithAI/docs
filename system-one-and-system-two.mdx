@@ -138,6 +138,17 @@ Do not try to turn every nuanced judgment into dozens of tiny yes/no checks. If 
 
 The test is simple: if a check only makes sense after reading a paragraph of policy, it is not a check. It is a System Two job.
 
+## What fast judgments make possible
+
+When a judgment takes milliseconds and costs a fraction of a cent, it stops being something you save for important moments. You can afford checks that would be too slow or too expensive with a reasoning model on every call:
+
+- **Check AI-written output before anyone sees it.** Before an agent's answer reaches a person, ask whether each claim is supported by the sources it was given and whether it answers the question that was asked. Hold the answer, or send it for a second look, when a check fails.
+- **Check while things are still happening.** On a live conversation or a stream of events, a check can run on every update instead of only at the end, so the answer is ready sooner.
+- **Decide whether the expensive step runs at all.** Let a fast check say whether anything changed or needs action, and call the slow model only when it does. Most updates then cost a fast check and nothing more.
+- **Ask several things at once.** One batched fast call can answer many yes/no checks together, such as which tools or data sources a turn needs, instead of one slow call that reasons through all of them.
+
+When delay matters, as it does on a live call, set `delayCostPerSecondUsd` so the router counts waiting time as a cost. It then asks for a second opinion only when the expected saving is worth the wait. See [Routing](/routing).
+
 ## Common mistakes
 
 | Mistake | What to do instead |
