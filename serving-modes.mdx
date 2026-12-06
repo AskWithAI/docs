@@ -48,9 +48,18 @@ In the Platform, the same switch is in the **Deploy** stage, with a confirmation
 
 Both need the `decisions:read` scope.
 
-## Drop-in endpoints
+## Drop-in endpoints (no SDK required)
 
-Existing clients can keep their code and change only the base address.
+Existing clients can keep their code — including plain HTTP `fetch` calls with no SDK — and change only the base address and API key:
+
+```ts
+// Swap only the URL and key on an existing plain-HTTP Jev call:
+const res = await fetch("https://api.askwith.ai/v1/runtimes/acme/payment-refund/v1/systemone", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${process.env.ASKWITHAI_API_KEY}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ state: order, questions: [{ key: "approve_refund", type: "binary" }] }),
+});
+```
 
 | Endpoint | An unmodified client of... | Sets its base address to |
 | --- | --- | --- |

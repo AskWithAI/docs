@@ -142,15 +142,52 @@ Add `--json` to any command for the raw response. Exit codes: `0` success, `1` a
 | `askwithai templates list`, `templates use <id>` | Lists and creates runtimes from templates |
 | `askwithai privacy purge --request-id x` | Erases every decision with that request id |
 
-## The Decision API
+## The Decision API (no SDK required)
 
-The full machine-readable description is served at `/api/v1/openapi.json`. `/v1/...` and `/api/v1/...` both work.
+`@askwithai/sdk` is optional — everything works with plain `fetch` or any HTTP client. The full machine-readable description is served at `/api/v1/openapi.json`. `/v1/...` and `/api/v1/...` both work.
 
 - **Base address:** `https://api.askwith.ai` in production, `http://localhost:3700` locally.
 - **Authentication:** `Authorization: Bearer wai_...`. Only a hash of each key is stored.
 - **Scopes:** `decide`, `decisions:read`, `runtimes:read`, `runtimes:write`, `outcomes:write`, `reviews`, `privacy`.
 - **Status codes:** `200` means finished; `202` means running, waiting for a person, waiting for a fact, or paused.
 - **Retries:** send `Idempotency-Key`. An unfinished decision resumes; a finished one replays its response.
+
+### Switching from Jev without an SDK (plain Node/TS `fetch`)
+
+If your app already calls Jev over plain HTTP without an SDK, you can switch to AskWithAI without installing `@askwithai/sdk` — change only the URL and `Authorization` key (see [Serving modes](/serving-modes) for `parity` → `shadow` → `active`):
+
+```ts
+// Before (Jev over plain HTTP):
+// const res = await fetch("https://api.typesafe.ai/v1/systemone", {
+//   method: "POST",
+//   headers: { Authorization: `Bearer ${process.env.TYPESAFE_API_KEY}`, "Content-Type": "application/json" },
+//   body: JSON.stringify({ state: order, questions: [{ key: "approve_refund", type: "binary" }] }),
+// });
+
+// After (AskWithAI drop-in over plain HTTP — no SDK):
+const res = await fetch("https://api.askwith.ai/v1/runtimes/acme/payment-refund/v1/systemone", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${process.env.ASKWITHAI_API_KEY}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ state: order, questions: [{ key: "approve_refund", type: "binary" }] }),
+});
+const decisionId = res.headers.get("askwithai-decision-id"); // report outcomes later
+const data = await res.json();
+```
+
+To use person reviews, receipts, and batching without the SDK, call `POST /v1/decide/{owner}/{runtime}` directly with `fetch`:
+
+```ts
+const res = await fetch("https://api.askwith.ai/v1/decide/acme/payment-refund", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.ASKWITHAI_API_KEY}`,
+    "Content-Type": "application/json",
+    "Idempotency-Key": order.order_id,
+  },
+  body: JSON.stringify({ input: order }),
+});
+const decision = await res.json();
+```
 
 ### Make a decision
 

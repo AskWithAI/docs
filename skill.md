@@ -85,13 +85,34 @@ npx askwithai skill add acme/payment-refund   # typed MCP config + SKILL.md for 
 
 Add `--json` for raw output. Exit codes: `0` success, `1` a failed check or API error, `2` bad usage or a missing key.
 
-## Decision API (HTTP)
+## Decision API (HTTP — SDK is optional)
 
-- Make a decision: `POST https://api.askwith.ai/v1/decide/{owner}/{runtime}` with `Authorization: Bearer $ASKWITHAI_API_KEY` and JSON body `{"input": {...}}`.
-- Batch: `POST https://api.askwith.ai/v1/decide/{owner}/{runtime}/batch` with up to 1,000 items and a shared `maxBudgetUsd`.
-- Report a real outcome: `POST https://api.askwith.ai/v1/decisions/{id}/outcome` with JSON body `{"labels": {"approve_refund": "approve"}}`.
-- Supply a missing fact: `POST https://api.askwith.ai/v1/decisions/{id}/input`.
-- Status codes: `200` means finished; `202` means running, waiting for a person, waiting for a fact, or paused.
+The TypeScript SDK is completely optional. Any app or agent can call AskWithAI directly with plain `fetch` (or any HTTP client):
+
+- **Drop-in from Jev (System One) with zero SDK:** keep your existing `fetch` body and change only the URL and key:
+
+```ts
+// Before (Jev over plain HTTP):
+// const url = "https://api.typesafe.ai/v1/systemone";
+// const key = process.env.TYPESAFE_API_KEY!;
+
+// After (AskWithAI drop-in, no SDK):
+const url = "https://api.askwith.ai/v1/runtimes/acme/payment-refund/v1/systemone";
+const key = process.env.ASKWITHAI_API_KEY!;
+
+const res = await fetch(url, {
+  method: "POST",
+  headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ state: { amount: 240, days_since_purchase: 34 }, questions: [{ key: "approve_refund", type: "binary" }] }),
+});
+const decisionId = res.headers.get("askwithai-decision-id");
+const data = await res.json();
+```
+
+- **Native Decision API (supports person review & receipts):** `POST https://api.askwith.ai/v1/decide/{owner}/{runtime}` with `Authorization: Bearer $ASKWITHAI_API_KEY` and JSON body `{"input": {...}}`.
+- **Batch:** `POST https://api.askwith.ai/v1/decide/{owner}/{runtime}/batch` with up to 1,000 items and a shared `maxBudgetUsd`.
+- **Outcomes & missing facts:** `POST https://api.askwith.ai/v1/decisions/{id}/outcome` (`{"labels": {...}}`), `POST https://api.askwith.ai/v1/decisions/{id}/input`.
+- **Status codes & webhooks:** `200` means finished; `202` means running, waiting for a person, waiting for a fact, or paused. Signed webhooks cover `decision.finalized`, `decision.input_required`, `review.settled`, `review.expired`, and `review.council_ready` (when a pre-warmed MeetWithAI council is ready).
 
 ## MCP for coding agents and agent scripts
 

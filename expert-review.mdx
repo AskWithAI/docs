@@ -33,6 +33,10 @@ The reviewer reads the input and the receipt, settles it as **deny**, and writes
 
 With nothing waiting, the page shows a single empty state. The side navigation shows the count as a badge.
 
+## A second opinion from MeetWithAI
+
+Every item with 2 to 6 choices (or an improvement ready to release) includes **Consult MeetWithAI council** right in the review drawer. Clicking it opens a MeetWithAI council inline inside AskWithAI where multiple AI advisors weigh the options, surface key decision factors, and let you decide — settling the item automatically via signed webhook. Live rulings and `rules_disagree` deadlocks pre-warm a MeetWithAI council in the background and emit a signed `review.council_ready` webhook with the council links.
+
 ## Settling by keyboard
 
 Expert Review is built for speed:
