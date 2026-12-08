@@ -79,6 +79,16 @@ Calibration matters because the whole cost check depends on the fast model's con
 
 If the check fails, the fast model may not answer alone, and every question escalates until a correction or a better version fixes it.
 
+### What calibration and thresholds depend on
+
+Independent evaluations of decision models (see [An overview of decision models](https://x.com/sermakarevich/status/2129969313083797951)) highlight five rules to keep in mind before trusting any live gate:
+
+- **Calibration belongs to the model and your dataset together — never to a vendor's model card.** A sample made only of easy cases lands everything in the top confidence bin and produces a meaningless calibration score. Include `hard` and borderline cases so calibration is measured where the model is sometimes wrong.
+- **Thresholds belong to one model version and one rubric text.** Rewording criteria (rubric drift) or changing a model version invalidates an earlier threshold. That is why AskWithAI fingerprints every tier's model, rubric, and checks and requires a fresh benchmark before promoting a change.
+- **A confidence gate catches unsure errors, not confident ones.** Raising a cutoff higher will not remove confident mistakes — catching those requires a different second-stage model, background [spot checks](/production-safety#spot-checks), or structural input rules.
+- **Probe beyond plain accuracy.** Check the natural run-to-run noise floor on borderline cases (using repeated regression trials), swap option order and pad wrong options (position bias surfaces on items the model cannot solve), and test distractor text, tone shifts, and injected or recency-based claims before going live.
+- **Keep your labelled sample portable.** Hosted models and judges retire or change behavior over time. Your human-labelled test set, `runtime.yaml`, and release checks are the durable asset — keeping them in AskWithAI lets you compare and swap providers in **Compare models** without starting over.
+
 ## The six release checks
 
 Promotion runs the checks on the newest benchmark whose saved answers match every tier's current settings.

@@ -233,6 +233,27 @@ combine:
 - **Each hook improves on its own.** Because the guardrail is its own Decision Runtime, you can adjust a signal, swap in a newer fast model, replay past traffic, and pass release checks for this hook without touching the rest of the application.
 - **Uncertain, high-stakes actions escalate automatically.** Set uneven mistake costs on `action_safety` (wrongly allowing a destructive action costs far more than asking for approval), so clear cases finish in milliseconds and borderline risky ones get a second opinion or a person.
 
+## Always include an escape option
+
+A decision model returns a probability distribution that sums to 1 over the options you supplied — so it always picks *something*, even on an input where none of your options fit. Without an escape path, an out-of-scope request can still be forced into an irrelevant label with misleading confidence.
+
+- Add an explicit escape label to closed `pick_one` questions (such as `none_of_the_above`, `other`, or `cannot_tell`), or pair the question with a yes/no `in_scope` signal checked first in `combine`.
+- On per-request choices (`optionsFrom`), enable `allowNone: true` so the model can reject the candidate list cleanly.
+
+## Untrusted text, injected claims, and what comes last
+
+Decision models *read* claims in the input; they do not verify them. Independent red-teaming of decision models (see [An overview of decision models](https://x.com/sermakarevich/status/2129969313083797951)) shows an important asymmetry:
+
+- Most obvious manipulations (prompt overrides, fake authority, or urgency pressure) either leave clear cases alone or collapse confidence so a gate catches them.
+- **The attack that can bypass a confidence gate is a contradiction where a false claim appears last** (for example, appending *"Actually, correction: 14,203 records were deleted"* after an ordinary bug report). Recency can resolve the contradiction and leave the model near ceiling confidence.
+
+Defend against untrusted text structurally rather than relying on confidence alone:
+
+- Keep untrusted third-party text (customer messages, web pages, PR descriptions, tool output) isolated in its own input field and mark it as untrusted data in your rubric.
+- Verify critical facts outside the model and pass them as exact `when` conditions in plain code.
+- Put a dedicated prompt-injection signal near the top of `combine` (above lower-priority rules, after safe read-only `when` checks).
+- Control what appears **last** in the state — for example, append your own verified system summary after untrusted user content, or compare with the untrusted section stripped when stakes are high.
+
 ## Common mistakes
 
 | Mistake | What to do instead |

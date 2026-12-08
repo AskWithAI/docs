@@ -23,6 +23,10 @@ System One is the fast, intuitive layer. A fast decision model answers one small
 
 System One models are **not** scaled-down chat models. They do not spend reasoning tokens working through a chain of rules. They evaluate direct judgments about messy input, each in isolation, and return calibrated probabilities.
 
+<Note>
+  **A typed answer guarantees shape, not judgment.** A decision model always returns one of your options with probabilities summing to 1 — even when none of the options fit, when the input contradicts itself, or when a question needs multi-step math, counting, or date arithmetic that a single pass cannot do. Position bias (such as favoring the first option) tends to surface precisely where ability runs out. Because there is no written explanation to read, debugging a miss means splitting the question into smaller yes/no `signals` and checking which probability moved on the receipt. For an independent deep dive into decision-model behavior and failure modes, see Sergii Makarevych's [An overview of decision models](https://x.com/sermakarevich/status/2129969313083797951).
+</Note>
+
 ## What System Two does
 
 System Two is the slow, deliberate layer. It steps in only when an uncertain judgment could flip the final decision into an expensive mistake. It can be:
