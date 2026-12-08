@@ -52,7 +52,9 @@ Compare a **$320 refund** where the customer returned an empty box. The fast mod
 
 ## What you build
 
-A **Decision Runtime** is one repeated decision, with its questions, rules, mistake costs, models, versions, and history. Examples: `acme/payment-refund`, `acme/support-severity`, `acme/agent-guardrail`.
+A **Decision Runtime** is one repeated decision, with its questions, rules, mistake costs, models, versions, and history. Examples: `acme/payment-refund`, `acme/support-severity`, `acme/agent-guardrail`, `acme/pr-risk-check`.
+
+Teams also use Decision Runtimes across software engineering to replace brittle hooks, guardrails, keyword filters, and hard-coded checks with small pieces of intelligence that can be tuned, tested, and improved independently — without coupling every edge case into rigid application code. See [What fast judgments make possible](/system-one-and-system-two#what-fast-judgments-make-possible).
 
 Its interface is the **Decision API**. Your app sends an input to `POST /v1/decide/{owner}/{runtime}` and gets back typed answers plus a receipt.
 
