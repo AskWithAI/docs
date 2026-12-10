@@ -1,0 +1,149 @@
+---
+title: "Outcomes and learning"
+description: "Report what really happened, turn rulings and outcomes into a candidate version, and let plain code prove it on past cases before anything goes live."
+---
+
+An **outcome** is what really happened after a decision: the refund was valid, the payment was fraud, the pull request was reverted. Outcomes are what make a runtime measurable and improvable.
+
+A person's ruling and a real outcome are the only two things that can teach a runtime. Two models agreeing is a lead to investigate, never a label.
+
+## Report an outcome
+
+One call from your app, or one command:
+
+<CodeGroup>
+  ```ts TypeScript SDK
+  await askwithai.reportOutcome(decisionId, {
+    labels: { approve_refund: "approve" },
+  });
+  ```
+  ```bash CLI
+  npx askwithai outcome dec_123 --labels '{"approve_refund":"approve"}'
+  ```
+  ```bash cURL
+  curl -s "https://api.askwith.ai/v1/decisions/dec_123/outcome" \
+    -H "Authorization: Bearer $ASKWITHAI_API_KEY" \
+    -H "Content-Type: application/json" \
+    -d '{"labels": {"approve_refund": "approve"}}'
+  ```
+</CodeGroup>
+
+Reporting is idempotent by key, so a retry never reports twice. If you keep inputs private, you can send a scrubbed `input` alongside the outcome so the case still joins your test set.
+
+## No code: connectors
+
+A connector turns a signed webhook from another system into an outcome with a small rule. No API key is needed; the signature is the credential.
+
+```yaml
+spec:
+  connectors:
+    - id: disputes
+      kind: composio
+      events:
+        - type: dispute.created
+          decision: { path: "$.data.order_id", by: requestId }
+          labels: { fraud: block }
+    - id: github
+      kind: github
+      events:
+        - type: pull_request.closed
+          when: { path: "$.pull_request.merged", equals: true }
+          decision: { path: "$.pull_request.head.sha", by: requestId }
+          labels: { merge_safe: safe }
+```
+
+Each rule names an event type, an optional condition, where the decision is named in the event, and the true labels the event means. Labels must belong to the runtime's questions; a version that names an unknown label is refused when it is saved.
+
+| Kind | Signature | Event id | Event type |
+| --- | --- | --- | --- |
+| `hmac` | `AskWithAI-Signature` | `AskWithAI-Event-Id` | The body's `type` |
+| `github` | `X-Hub-Signature-256` | `X-GitHub-Delivery` | `<event>.<action>` |
+| `composio` | `webhook-signature` | `webhook-id` | The body's `type` |
+
+A bad or stale signature is refused with `401`, and nothing is recorded.
+
+## What happens to an event
+
+| Result | Meaning |
+| --- | --- |
+| **matched** | A rule matched and the decision was found. The outcome is reported, once. |
+| **unmatched** | A rule matched but the decision was not found. The payload is kept for 7 days so the owner can see why. |
+| **ignored** | No rule for this event type. Also kept for 7 days. |
+| **duplicate** | The event id was already received. Nothing happens, so a sender's retries never report twice. |
+
+## The outcome window
+
+Decisions with no outcome after the outcome window (30 days by default) are left unlabeled by default, rather than counted as right. That keeps realized loss honest: a decision nobody checked is not evidence that the answer was correct.
+
+## Learning: turning settlements into a version
+
+The **Improve** stage builds a **learned candidate** from cases a person or a real outcome settled, proves it on those same cases, and leaves the release to a person or a canary.
+
+Each candidate can contain a small number of targeted changes:
+
+| Change | What it does |
+| --- | --- |
+| **Learned rule** | A deterministic rule for the rules tier, such as "when `shipping_country` is `NG`, answer `fraud=block`" |
+| **Combine-rule order** | Swaps two adjacent priority rules when that lowers realized mistake cost |
+| **Combine `when` guard** | Adds an exact fact condition to a rule that is right except on one side of a boundary |
+| **Per-check note** | Sharpens one yes/no check's description when it repeatedly gives false positives, misses, or uncertain readings |
+| **Rubric note** | Up to three short notes added to the fast model's instructions |
+| **Score boundary** | Adds a "Learned boundary:" sentence between two levels the fast model confuses |
+| **Score shift** | Moves the fast model's distribution when it consistently leans too high or too low |
+| **Precedent cache** | Answers an input identical to one settled earlier on the same version, at no model cost |
+
+A learned rule needs at least 20 settled cases for a value that resolve the same way at least 98% of the time. A note needs a clear pattern in the settled cases, not one bad day.
+
+## Checks on every candidate
+
+1. **Code checks on notes.** A note is refused if it is too long, looks like a secret, a long number or an email address, reads like an instruction to the model, repeats text from a case input, or names no question, label or input field.
+2. **Replay.** The candidate and the live version run on the settled cases only. Person tiers are skipped and the replay stops at its spend cap.
+3. **Verdict.** The candidate passes when its realized loss is no higher than the live version's, it improves something (lower loss, or the same loss at a lower cost), its escalation share is within your limit, and every release check passes.
+4. **Approval.** If a change touches a case whose worst mistake costs at least $100 by default, a person signed in to the Platform must approve it. An API key cannot.
+
+## Promotion
+
+Promotion goes through the normal release path: the release checks, then a canary against the previous version when one exists.
+
+```yaml
+learning:
+  precedentCache: false   # the live version's own setting; candidates turn it on
+  autoPromote: off        # or canary
+  highCostUsd: 100
+```
+
+With `autoPromote: canary`, a candidate that passes every check and needs no approval is promoted automatically, and the canary is switched on for it.
+
+## Limits worth knowing
+
+- Learning needs settled cases. With fewer than 20 for a value there is no rule; with none at all the attempt is recorded as rejected with the reason.
+- Learning works even when raw inputs are not stored, using the fields you mark safe for routing and recorded check readings.
+- Score boundaries and shifts learn only from settled decisions (or test cases made from them), because they need the fast model's recorded distribution.
+- Numbers from demo answers are labeled simulated, in the Platform and in the report.
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Never reporting outcomes | Report them; a runtime cannot improve or be measured without them |
+| Counting an unreported decision as right | Leave it unlabeled; the outcome window handles this |
+| Letting two models agreeing become a label | Only a person or a real outcome is a label |
+| Approving a high-cost learned change with an API key | Sign in; high-cost changes need a person |
+| Importing a learned rule without a replay | Replay and the release checks run first |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Testing" icon="flask" href="/testing">
+    The benchmarks and release checks every candidate faces.
+  </Card>
+  <Card title="Expert Review" icon="user-check" href="/expert-review">
+    Where the rulings that teach a runtime are made.
+  </Card>
+  <Card title="Receipts and data labels" icon="receipt" href="/receipts-and-data-labels">
+    How realized loss and data labels are shown.
+  </Card>
+  <Card title="Measured results" icon="chart-line" href="/measured-results">
+    What routing has measured so far, honestly reported.
+  </Card>
+</CardGroup>

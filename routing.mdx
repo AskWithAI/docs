@@ -1,0 +1,164 @@
+---
+title: "Routing"
+description: "How AskWithAI decides how much thinking a request deserves: expected loss, the escalation ladder, four safety layers, and the cost safeguard after a second opinion."
+---
+
+Routing is the part of AskWithAI that decides **how much thinking a decision deserves**. It turns the question "should I pay for a second opinion?" into arithmetic instead of a guess.
+
+The arithmetic is one comparison: the expected cost of being wrong against the price and delay of asking. When asking is cheaper, the request moves up the ladder. When it is not, the fast answer stands.
+
+## Expected loss in plain words
+
+$$
+\text{expected loss} = (\text{chance the answer is wrong}) \times (\text{what that mistake costs})
+$$
+
+A fast model that is 80% sure is wrong 20% of the time. If being wrong costs $50, the expected loss is $10. If a second opinion costs $0.02 and would cut that loss, it is worth asking. If it costs $40 and barely helps, it is not.
+
+The router compares the expected loss of each possible answer, picks the cheapest, and then checks whether any higher tier lowers the loss by more than its price.
+
+## Worked example: a $200 fraud check
+
+A $200 order arrives. The fast model thinks it is **10% likely to be fraud**. A missed fraud costs `amount × 1.25` = **$250**. Wrongly blocking a good customer costs **$4**.
+
+1. **Expected loss of each answer.**
+   - Approving: 10% × $250 = **$25**
+   - Blocking: 90% × $4 = **$3.60**
+
+   Blocking is cheaper, so the current answer is "block" with **$3.60** of expected loss.
+
+2. **Is a second opinion worth it?** A reasoning model that is right 92% of the time would bring expected loss down to about **$2.29**. That saves about **$1.31**, far more than its **$0.018** price. **The request escalates.**
+
+3. **Same chance, bigger order.** On a **$2,000** order at the same 10%, the reasoning model's 8% error rate is still too risky to ever approve. Its answer cannot change the decision, so it is not worth asking, and the fast answer (block) stands.
+
+The lesson: a bigger order does not always mean more escalation. What matters is whether a second opinion could actually change the answer enough to pay for itself.
+
+## Worked example: two refunds
+
+The refund template shows the same logic on softer cases.
+
+| Case | Fast answer | Chance wrong | Cost of that mistake | Expected loss | Second opinion? |
+| --- | --- | --- | --- | --- | --- |
+| $240 monitor, valid warranty claim | approve | 11% | $240 | ≈ $26 | **Yes** (costs ≈ $0.015) |
+| $320 empty-box return | deny | 3% | $15 goodwill | ≈ $0.45 | **No** |
+
+The first case escalates because a wrong approval loses the full refund. The second does not, because a wrong denial is cheap to fix and the fast model is confident.
+
+## The escalation ladder
+
+Each runtime lists its tiers in order; the owner picks which ones it uses.
+
+| Tier | What it does | Price and delay |
+| --- | --- | --- |
+| **Rules** | Plain conditions such as "amount under $5: approve" | Free, instant |
+| **Fast model** | One batched call answers every remaining question with a probability for each answer | About $0.00006, about 100 ms |
+| **General model** | A mid-priced model that reads your rubric | Between the fast and reasoning prices |
+| **Reasoning, evidence, or council** | A reasoning model, a tier that gathers facts first, or several models from different vendors | About $0.015–$0.018, 1–5 seconds |
+| **A person** | The caller gets `pending_review` with the best answer so far; the final answer arrives before a deadline | The price you set, minutes to hours |
+
+For each higher tier the router estimates how much the tier would lower expected loss, subtracts the tier's price and the cost of its extra delay, and escalates to the tier with the largest positive gain.
+
+## The four layers, in strict order
+
+1. **Calibration** turns the fast model's raw probabilities into honest ones. The correction is fitted on test cases and fixed for each version.
+2. **The cost check** picks the answer with the lowest expected loss and decides whether a higher tier is worth it.
+3. **Safety rules** escalate anyway when:
+   - the answer is inside the version's unsure band (for example, between 15% and 85% sure),
+   - the calibration check failed, so the fast model may not answer alone,
+   - or the fast model failed.
+   A failed higher tier hands the question to the next one.
+4. **Live controllers** adjust to production:
+   - **Budget pressure** can slow escalation as a daily budget is used.
+   - **Drift protection** widens the unsure band for traffic that changed.
+
+Safety always wins over budget. A budget controller can never narrow a safety band.
+
+## After a second opinion: the cost safeguard
+
+A second opinion is combined with the fast answer, not blindly trusted. If the combined chance is still below what the mistake costs demand, plain code keeps the safer answer and says so on the receipt.
+
+Take a **$950 espresso machine** where wrongly approving costs $950 and wrongly denying costs $15. Approving needs at least **98.4%** certainty:
+
+$$
+\frac{950}{950 + 15} = 98.4\%
+$$
+
+The reasoning model leans "approve", but the combined chance is only **73.6%**. The receipt reads:
+
+> cost safeguard: reasoning leaned approve, but combined probability 73.6% is below the mistake-cost threshold; answered deny
+
+When mistake costs are strongly uneven (3 to 1 or more), the escalation prompt also tells the model the costs in plain words, so it reports an honest probability instead of a hopeful one.
+
+## Score questions route by distance
+
+On a [score question](/score-questions), the same cost check works on an ordered scale. Mistake costs grow with the distance from the true level, so an answer split between distant levels escalates by itself.
+
+For example, with `underScorePerStep: 40` and `overScorePerStep: 10`, an answer split half on "0" and half on "4" has an expected loss of at least $20 whichever level is chosen — so it escalates without any special rule.
+
+## Signals and combine change the routing target
+
+When a question is built from yes/no checks and code facts (`signals` and `combine`), routing runs on the **combined final answer**, not on each check separately.
+
+- Plain code evaluates `when` facts before calling the fast tier.
+- Checks reachable only through rules already ruled out are skipped.
+- An unsure check that cannot change the final answer never causes a wasted escalation.
+
+When a combined question does escalate, the reasoning model is told which check was uncertain and which code facts matched. See [Questions and signals](/questions-and-signals).
+
+## Cost formulas
+
+A mistake cost can be a number, a formula, or `{ formula, fallback }`. Formulas are parsed when the version is saved and never passed to `eval`.
+
+```yaml
+costMatrix:
+  approve_refund:
+    approve: { approve: 0, deny: 0 }
+    deny:
+      approve: "amount"        # a wrong approval loses the full amount
+      deny: 15                 # a wrong denial costs $15 in goodwill
+```
+
+Formulas may use numbers, input number fields (`amount` or `input.amount`), `+ - * /`, parentheses, `min`, `max`, `clamp` and `abs`. A result that is not a finite, non-negative number falls back to `fallback` (or `maxLossUsd`), is capped at `maxLossUsd`, and adds a warning to the receipt.
+
+## For engineers: the formulas
+
+- `q(t)` is the calibrated probability that the truth is `t`. `C(a, t)` is the dollar cost of answering `a` when the truth is `t` (zero when they match).
+- The current answer is `a* = argmin_a Σ_t q(t)·C(a, t)`, with expected loss `L_now`.
+- For each higher tier `k`:
+
+$$
+V_k = L_{now} - E[L \text{ after } k] - m \cdot C_k - D_k
+$$
+
+  Here `C_k` is the tier's price, `D_k` the cost of its extra delay, and `m` the budget controller's multiplier (default 1). Escalate to the tier with the largest positive `V_k`.
+
+- `E[L after k]` is the value of information. For each answer `s` the tier could give, the router updates `q(t)` to `P(t | s)` using the tier's confusion table, takes the lowest-loss answer, and averages over `s`.
+- Confusion tables are kept for two regions of fast-model certainty — `sure` (at least 80%) and `unsure` (below 80%) — plus an `all` rollup. Below 30 labeled cases in a region the router uses `all`, and below that a conservative prior, marking the receipt `"estimate": "provisional"`.
+- After escalation, `posteriorAfterEscalation` combines the tier's answer with `q(t)` (capping its accuracy at the model's own reported probability when that is lower), and `bestAnswer()` picks the lowest-loss label.
+
+## Common mistakes
+
+| Mistake | What happens | Do this instead |
+| --- | --- | --- |
+| Setting a single mistake cost | The router cannot tell a cheap miss from an expensive one | Set a cost per kind of mistake, or a formula |
+| Ignoring delay | A slow second opinion can cost more in user time than it saves | Set `delayCostPerSecondUsd` where delay matters |
+| Assuming more escalation is safer | It raises cost and latency without always lowering loss | Let expected loss decide |
+| Trusting the second opinion blindly | It can lean the wrong way on uneven costs | Keep the cost safeguard |
+| Using a model to choose the tier | Routing becomes unpredictable and untestable | Keep routing in plain code |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Questions and signals" icon="circle-question" href="/questions-and-signals">
+    Design checks a fast model answers sharply, and fix a case when it is wrong.
+  </Card>
+  <Card title="Score questions" icon="ranking-star" href="/score-questions">
+    Ordered answers where a near miss costs less than a far one.
+  </Card>
+  <Card title="Testing" icon="flask" href="/testing">
+    Prove a version beats the live one before it takes real traffic.
+  </Card>
+  <Card title="Production safety" icon="shield-halved" href="/production-safety">
+    Spot checks, drift protection, spend limits and durable decisions.
+  </Card>
+</CardGroup>

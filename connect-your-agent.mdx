@@ -1,28 +1,35 @@
 ---
 title: "Connect your agent"
-description: "Install AskWithAI skills into Claude Code, Cursor, Codex, Windsurf, and other AI coding agents with npx skills add https://docs.askwith.ai."
+description: "Install AskWithAI skills into Claude Code, Cursor, Codex, Windsurf, and other coding agents, and connect the MCP server so an agent can work with your workspace."
 ---
 
-Give your AI coding agent direct knowledge of AskWithAI — how Decision Runtimes work, how to wire up `@askwithai/sdk`, how to run the `askwithai` CLI, and how to roll out safely from parity to shadow to active mode.
+Give your AI coding agent direct knowledge of AskWithAI: how Decision Runtimes work, how to wire up `@askwithai/sdk`, how to run the `askwithai` command-line tool, and how to roll out safely from parity to shadow to active mode.
+
+There are two separate jobs here, and it helps to keep them apart:
+
+| Job | What it does | How |
+| --- | --- | --- |
+| **Teach the agent** | Gives the agent the concepts and commands | Install the skills |
+| **Connect the workspace** | Lets the agent call live tools | Add the MCP server with a scoped key |
 
 ## Install AskWithAI skills in one step
 
 Copy the prompt below into your coding agent, or run the command directly in your terminal.
 
 <Prompt description="Install AskWithAI skills into your AI coding agent." actions={["copy", "cursor"]}>
-Install the skills from https://docs.askwith.ai into my agent context.
-1. Run `npx skills add https://docs.askwith.ai`.
-2. List the installed skills with name and description.
-3. Summarize in one paragraph what you can now do with AskWithAI.
+  Install the skills from https://docs.askwith.ai into my agent context.
+  1. Run `npx skills add https://docs.askwith.ai`.
+  2. List the installed skills with name and description.
+  3. Summarize in one paragraph what you can now do with AskWithAI.
 </Prompt>
 
-Prefer to run it yourself? Execute this command in your terminal:
+Prefer to run it yourself?
 
 ```bash
 npx skills add https://docs.askwith.ai
 ```
 
-The `skills` CLI automatically detects your installed agents (Claude Code, Cursor, Windsurf, Codex, and others) and lets you install the AskWithAI skills to all of them or choose specific ones.
+The `skills` command detects your installed agents (Claude Code, Cursor, Windsurf, Codex, and others) and lets you install the AskWithAI skills to all of them or choose specific ones. It needs no account or API key.
 
 You get two skills:
 
@@ -33,32 +40,41 @@ The skills are open source in [AskWithAI/skills](https://github.com/AskWithAI/sk
 
 ## How agent discovery works
 
-Not familiar with `skill.md`, `llms.txt`, or MCP? Here is what each piece does under the hood:
-
 <CardGroup cols={3}>
   <Card title="What is skill.md?" icon="sparkles">
-    A `SKILL.md` file is a short guide an agent loads when a task matches its description. It tells agents *what* they can build with AskWithAI, what inputs are needed, and what rules to follow. The skills here are listed at `/.well-known/skills/index.json`.
+    A `SKILL.md` file is a short guide an agent loads when a task matches its description. It tells agents **what** they can build with AskWithAI, what inputs are needed, and what rules to follow. The skills here are listed at `/.well-known/skills/index.json`.
   </Card>
   <Card title="What is llms.txt?" icon="file-lines">
-    A machine-readable table of contents at `docs.askwith.ai/llms.txt` that lists every documentation page with a short description so agents can look up exact details fast.
+    A machine-readable table of contents at `docs.askwith.ai/llms.txt` that lists every documentation page with a short description, so agents can look up exact details fast.
   </Card>
   <Card title="What is MCP?" icon="plug">
-    The **Model Context Protocol** — a standard way for agents to call live tools. AskWithAI's MCP server gives your agent 16 tools to inspect runtimes, run decisions, replay versions, and report outcomes.
+    The **Model Context Protocol**, a standard way for agents to call live tools. AskWithAI's MCP server gives your agent **18 tools** to inspect runtimes, run decisions, replay versions, and report outcomes.
   </Card>
 </CardGroup>
 
 ### Discovery endpoints
 
-You can inspect or verify the live agent endpoints directly:
+You can inspect or verify the live endpoints directly:
 
 - **Skill source:** `https://github.com/AskWithAI/skills`
 - **Skills discovery index:** `https://docs.askwith.ai/.well-known/skills/index.json`
 - **Agent-skills discovery index (v0.2):** `https://docs.askwith.ai/.well-known/agent-skills/index.json`
 - **Docs directory for LLMs:** `https://docs.askwith.ai/llms.txt`
 
-## Connect the AskWithAI MCP server
+<Note>
+  These are public texts with no customer data. The live MCP server, which does touch your workspace, is separate and needs a scoped key.
+</Note>
 
-While `npx skills add https://docs.askwith.ai` teaches your agent *how* to use AskWithAI, connecting the **AskWithAI MCP server** lets your agent interact with your workspace directly (listing runtimes, making test decisions, checking release gates, and inspecting stats).
+## Connect the MCP server
+
+Connecting the MCP server lets your agent interact with your workspace directly: listing runtimes, making test decisions, checking release gates, and reading stats.
+
+The generic endpoint serves the whole workspace:
+
+```bash
+claude mcp add --transport http askwithai https://api.askwith.ai/api/mcp \
+  --header "Authorization: Bearer $ASKWITHAI_API_KEY"
+```
 
 <Tabs>
   <Tab title="Claude Code">
@@ -92,6 +108,77 @@ While `npx skills add https://docs.askwith.ai` teaches your agent *how* to use A
   </Tab>
 </Tabs>
 
-<Note>
-  MCP tools enforce the exact same API key scopes as the HTTP Decision API. Agents never silently settle human-only **Expert Review** items or approve high-stakes releases without your confirmation.
-</Note>
+Flag names change between agent versions, so check each agent's help. The server needs only its address and the `Authorization` header.
+
+### Typed tools for one runtime
+
+For most agent work, point at a single runtime instead. `POST /api/mcp/{owner}/{runtime}` exposes pre-bound `decide` and `decide_batch` tools whose input and output schemas are compiled from that runtime: exact label enums, score bounds, and dynamic option hints. This keeps the tool list short and the types precise.
+
+```bash
+claude mcp add --transport http askwithai-refund \
+  https://api.askwith.ai/api/mcp/acme/payment-refund \
+  --header "Authorization: Bearer $ASKWITHAI_API_KEY"
+```
+
+To install that config and a runtime-specific `SKILL.md` into a repository automatically:
+
+```bash
+npx -p @askwithai/sdk askwithai skill add acme/payment-refund
+```
+
+That writes `.agents/skills/payment-refund/SKILL.md` and a typed MCP config. Merge the config into your agent's MCP settings, for example `.mcp.json` for Claude Code or `.cursor/mcp.json` for Cursor.
+
+If you want typed tools across the whole workspace instead, append `?typedTools=1` (or send the header `X-AskWithAI-Typed-Tools: 1`) to `POST /api/mcp`. That adds `decide_<slug>` and `decide_batch_<slug>` tools for up to 25 active runtimes.
+
+## The setup token
+
+The cleanest way to connect an agent is from the guided start in the Platform.
+
+1. Copy the coding agent prompt.
+2. The agent exchanges a one-time setup token (`wais_...`) for a scoped key (`wai_...`).
+3. The key is saved where the agent keeps secrets, never printed or committed.
+
+The setup token is valid for 15 minutes, works for one workspace, and can be used once. Only its hash is stored. The Agent Handoff Card in the Platform shows each step as the agent takes it.
+
+Without the Platform, tell any agent: "Read `https://api.askwith.ai/SKILL.md` and set this up for me."
+
+## What the agent can do
+
+| Use | Example |
+| --- | --- |
+| Set up a runtime | Scan the repository for a repeated decision and draft a package |
+| Make test decisions | Call the runtime in parity and compare against existing code |
+| Check health | Read stats, drift alerts, and shadow disagreements |
+| Handle people work | List Expert Review items and missing facts |
+| Report what happened | Send outcomes so the runtime stays calibrated |
+
+<Warning>
+  MCP tools enforce the same key scopes as the HTTP Decision API. Agents never silently settle human-only **Expert Review** items or approve high-stakes releases without your confirmation.
+</Warning>
+
+## Common mistakes
+
+| Mistake | What happens | Do this instead |
+| --- | --- | --- |
+| Committing the API key | The key is exposed | Keep it in an environment variable or secret store |
+| Using one key everywhere | A leak reaches every scope | Create a scoped key per agent and per environment |
+| Adding the workspace server when one runtime is enough | Bloated tool list and loose types | Use `/api/mcp/{owner}/{runtime}` |
+| Letting the agent settle reviews | Bypasses the person | Leave review items for a person |
+| Skipping the skill file | The agent guesses at commands | Run `npx skills add https://docs.askwith.ai` |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Code Mode and MCP" icon="code" href="/code-mode-and-mcp">
+    Use runtimes as the judgment primitive inside agent scripts.
+  </Card>
+  <Card title="SDK, CLI and Decision API" icon="terminal" href="/sdk-and-api">
+    The interfaces the agent is learning to use.
+  </Card>
+  <Card title="Serving modes" icon="toggle-on" href="/serving-modes">
+    Parity, shadow, and active, and the order to adopt them.
+  </Card>
+  <Card title="Expert Review" icon="user-check" href="/expert-review">
+    The queue a person owns, which agents must not settle.
+  </Card>
+</CardGroup>

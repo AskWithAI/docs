@@ -1,74 +1,131 @@
 ---
-title: "How decisions work"
-description: "See how AskWithAI's control plane uses mistake costs, honest confidence, and an escalation ladder to make fast, accurate decisions."
+title: "How a decision is made"
+description: "Follow one refund request through the escalation ladder, see why a cheaper-looking case does not escalate, and learn the four layers that keep routing predictable."
 ---
 
-Every Decision Runtime follows the same simple loop: check fast rules first, ask a fast calibrated model, escalate only when a mistake would cost more than a second opinion, return a clear receipt, and learn from real outcomes.
+Every Decision Runtime follows the same loop: check exact facts first, ask a fast calibrated model, escalate only when a mistake would cost more than a second opinion, return a receipt, and learn from real outcomes.
+
+The loop is the same for a refund, a support ticket, a fraud check or an agent guardrail. What changes is the questions, the mistake costs, and which tiers are switched on.
 
 ## A decision, start to finish
 
-Imagine a refund agent using AskWithAI's **Payment Refund** template. A customer asks for a **$240 refund** on a monitor bought 34 days ago, reporting a power-supply failure under its 1-year warranty.
-
-*(The numbers below come from a recorded run of the Payment Refund template on its practice cases.)*
+Imagine a refund agent using the **Payment Refund** template. A customer asks for a **$240 refund** on a monitor bought 34 days ago, saying it broke under its 1-year warranty.
 
 <Steps>
-  <Step title="Fast model answers in 71 ms">
-    The fast decision model evaluates the request and answers **`approve`**, with **89% confidence**.
+  <Step title="The fast model answers in 71 ms">
+    It answers **`approve`**, with **89% confidence**.
   </Step>
-  <Step title="Plain code checks the mistake-cost math">
-    A wrong approval would lose the full **$240**. An 11% chance of losing $240 is about **$26 of expected loss** — far more than the ~1.5 cents a reasoning model costs for a second opinion.
+  <Step title="Plain code does the mistake-cost math">
+    A wrong approval would lose the full **$240**. An 11% chance of losing $240 is about **$26 of expected loss**. A second opinion costs about **1.5 cents**, so it is worth asking.
   </Step>
-  <Step title="Runtime escalates to a reasoning model">
-    The control plane automatically escalates the case. A reasoning model reads the 1-year warranty rule and also confirms **`approve`**.
+  <Step title="The runtime escalates">
+    A reasoning model reads the warranty rule and also answers **`approve`**.
   </Step>
   <Step title="Your app gets the answer and a receipt">
-    AskWithAI returns the typed answer alongside a plain-language **receipt** showing which tier answered, why it escalated, latency, and cost.
+    The receipt shows the quick check, the cost check, the second look, the time and the cost.
   </Step>
-  <Step title="Real outcome improves the next version">
-    Later, when the warranty claim is confirmed valid, your app reports the outcome. It becomes a **verified test case**, and future runtime versions are replayed against it before release.
+  <Step title="The real outcome arrives later">
+    The warranty claim is confirmed valid. It becomes a verified test case, and the next version is replayed against it before release.
   </Step>
 </Steps>
 
-Now compare a **$320 refund** where the customer returned an empty box: the fast model is **97% sure** it should **`deny`**, and a wrong denial costs only **$15** in customer goodwill. The expected loss (~$0.45) is tiny, and a second opinion is not worth paying for — so the fast answer stands immediately.
+Now compare a **$320 refund** where the customer returned an empty box. The fast model is **97% sure** it should **`deny`**, and a wrong denial costs only **$15** in goodwill. The expected loss is about **$0.45** — tiny next to the price of a second opinion — so the fast answer stands.
+
+Same runtime, same ladder, different answer. The difference is not how hard the case looks; it is what a mistake would cost.
 
 ## The escalation ladder
 
-AskWithAI routes each request up a predictable ladder of **tiers**, stopping as soon as the current tier is trustworthy enough for the stakes:
+A runtime lists its tiers in order. The owner chooses which ones it uses.
 
-<AccordionGroup>
-  <Accordion title="1. Plain rules (free & instant)" icon="list-check">
-    Deterministic conditions checked before any model runs — for example, *"If the order amount is under $5, approve automatically."* Rules cost nothing and execute in under a millisecond.
-  </Accordion>
-  <Accordion title="2. Fast model (milliseconds)" icon="bolt">
-    A small, calibrated decision model (such as Jev or Gemini Decisions) that handles the majority of routine cases at minimal latency and cost, returning both an answer and a calibrated confidence score.
-  </Accordion>
-  <Accordion title="3. Reasoning model or council (second opinion)" icon="brain">
-    When expected mistake loss exceeds the cost of asking, the control plane escalates to a stronger reasoning model — or a council of diverse models — to weigh nuanced policies and edge cases.
-  </Accordion>
-  <Accordion title="4. Expert Review (human in the loop)" icon="user-check">
-    When models remain unsure on a high-stakes case, or when a crucial fact is missing, the decision routes to **Expert Review**. A person settles it, the answer goes back to your agent, and the ruling becomes a verified test case.
-  </Accordion>
-</AccordionGroup>
+| Tier | What it does | Price and delay |
+| --- | --- | --- |
+| **Rules** | Plain conditions such as "amount under $5: approve" | Free, instant |
+| **Fast model** | One batched call answers the remaining questions and yes/no checks, with a probability for each answer | About $0.00006, about 100 ms |
+| **General model** | A mid-priced model that reads your written rubric | Between the fast and reasoning prices |
+| **Reasoning, evidence, or council** | A reasoning model, a tier that gathers facts first, or several models from different vendors | About $0.015–$0.018, 1–5 seconds |
+| **A person** | The caller gets `pending_review` with the best answer so far; the final answer arrives before a deadline | The price you set, minutes to hours |
 
-## Key safeguards explained
+Most requests stop at the fast model. The ladder exists for the ones that should not.
 
-These concepts explain why AskWithAI behaves predictably in production instead of acting like a black box.
+## The four layers, in strict order
 
-<CardGroup cols={2}>
-  <Card title="Expected loss" icon="calculator">
-    `Expected loss = (chance of being wrong) × (mistake cost)`. Plain code compares this number against the price of a second opinion on every request.
-  </Card>
-  <Card title="Asymmetric mistake costs" icon="scale-unbalanced">
-    Not all errors hurt equally. Approving a fraudulent $950 refund costs $950, while wrongly denying a valid one might cost $15. Setting both costs lets the control plane demand much higher certainty before approving.
-  </Card>
-  <Card title="Calibration checks" icon="shield-check">
-    A fast model that is 85% accurate and honest about its doubt is more valuable than one that is 90% accurate but overconfident when wrong. AskWithAI tests calibration and refuses to let an overconfident model answer alone.
-  </Card>
-  <Card title="Verified labels only" icon="badge-check">
-    Only a person's ruling or a real-world outcome can become a test label. Two models disagreeing is a signal to investigate — never treated as ground truth.
-  </Card>
-</CardGroup>
+Routing is not one rule. It is four layers applied in order, so each can be tested on its own.
+
+1. **Calibration** turns the fast model's raw probabilities into honest ones, using a correction fitted on test cases and fixed for each version.
+2. **The cost check** picks the answer with the lowest expected loss, then decides whether any higher tier is worth its price and delay.
+3. **Safety rules** escalate anyway when:
+   - the answer falls inside the version's unsure band (for example, between 15% and 85% sure),
+   - the calibration check failed (the fast model may not answer alone), or
+   - the fast model failed.
+   A failed higher tier hands the question to the next one.
+4. **Live controllers** adjust to production. Budget pressure can slow escalation as a daily budget is used, and drift protection widens the unsure band for traffic that changed. Safety always wins over budget.
 
 <Note>
-  **Privacy by default:** AskWithAI does not retain raw request inputs unless you explicitly opt in. By default, only a one-way fingerprint of each input is kept.
+  **Plain code is the referee.** No model is ever asked whether it needs help. The decision to escalate is ordinary code, so it is predictable, testable and cheap to audit.
 </Note>
+
+## Why asymmetric costs change the answer
+
+Not all mistakes hurt equally. That is the point of setting a cost per kind of wrong answer.
+
+Take a fraud check on a **$200 order**. The fast model thinks it is **10% likely to be fraud**. A missed fraud costs `amount × 1.25` = **$250**. Wrongly blocking a good customer costs **$4**.
+
+| Answer | Expected loss |
+| --- | --- |
+| Approve | 10% × $250 = **$25** |
+| Block | 90% × $4 = **$3.60** |
+
+Blocking is cheaper, so the current answer is "block" with $3.60 of expected loss. A reasoning model that is right 92% of the time would bring that down to about $2.29 — a saving of about **$1.31**, far more than its **$0.018** price. The request escalates.
+
+Now raise the order to **$2,000** at the same 10%. The reasoning model's 8% error rate is still too risky to ever approve, so its answer cannot change the decision. It is not worth asking, and the fast answer stands.
+
+## One case, three lanes
+
+The clearest way to see the trade-off is to answer one case three ways: fast model alone, reasoning model alone, and AskWithAI.
+
+| Lane | Answer | Time | Cost |
+| --- | --- | --- | --- |
+| Fast model alone | approve, 89% sure | 71 ms | $0.000016 |
+| Reasoning model alone | approve | 1.6 s | $0.00025 |
+| What AskWithAI did | approve, after a second opinion | about 1.7 s | both calls |
+
+On the $320 empty-box return, the AskWithAI lane matches the fast lane instead: one fast call, no second opinion. The three lanes appear on the first case you try in a runtime, and on request after that.
+
+## What a receipt tells you
+
+Every answer comes with a receipt written by plain code, not by a model. It explains the decision in three steps:
+
+| Step | Question it answers |
+| --- | --- |
+| **Quick check** | What did the fast model say, and how sure was it? |
+| **Cost check** | Was a second opinion worth its price and delay? |
+| **Second look** | What did the second opinion say, or why was none needed? |
+
+Every number also carries a data label — SIMULATED, RECORDED or LIVE — so a demo number is never mistaken for a real one. See [Receipts and data labels](/receipts-and-data-labels).
+
+## Common mistakes
+
+| Mistake | Why it hurts | Do this instead |
+| --- | --- | --- |
+| Setting one mistake cost for every wrong answer | Hides the difference between a cheap miss and an expensive one | Set a cost per kind of mistake |
+| Writing one large policy prompt for the fast model | Produces noisy confidence and needless escalation | Split it into small yes/no checks and combine them in code |
+| Treating high raw accuracy as enough | A model can be accurate overall and overconfident on the expensive cases | Measure calibration and block an overconfident model from answering alone |
+| Escalating every case "to be safe" | Pays reasoning prices for routine work | Let expected loss decide |
+| Assuming a second opinion is always right | It can lean the wrong way on uneven costs | Combine it with the fast answer and keep the safer answer |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="System One and System Two" icon="brain" href="/system-one-and-system-two">
+    The thinking model behind the ladder, and why fast models answer small questions well.
+  </Card>
+  <Card title="Routing" icon="route" href="/routing">
+    The exact math, worked examples, and the cost safeguard after a second opinion.
+  </Card>
+  <Card title="Questions and signals" icon="circle-question" href="/questions-and-signals">
+    How to design questions a fast model answers sharply.
+  </Card>
+  <Card title="Receipts and data labels" icon="receipt" href="/receipts-and-data-labels">
+    Read any answer, and tell real numbers from demo numbers.
+  </Card>
+</CardGroup>

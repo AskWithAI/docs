@@ -1,0 +1,184 @@
+---
+title: "Code Mode and MCP"
+description: "Use Decision Runtimes as the judgment primitive inside agent scripts: typed MCP endpoints, the 18 workspace tools, and scripts that keep routine cases out of the model's context."
+---
+
+Modern coding agents — Claude Code, Codex, OpenCode, and others — increasingly use **Code Mode** to talk to tools. Instead of calling one tool per turn and pouring raw JSON into the model's context window, the agent writes a short script in a sandbox. The script fetches, joins, and filters data in memory, then returns only what matters.
+
+AskWithAI is a natural fit for that pattern. **Code Mode handles plain logic. Decision Runtimes handle judgment.** A script can check `priority === 1` or join two lists by ID. It cannot decide whether a refund is valid or whether an error is a real regression.
+
+## Why a Decision Runtime belongs in the script
+
+Loop over 40 issues, 30 refund requests, or 200 traces, and every item hits a step that needs policy judgment. Without AskWithAI there are two bad options:
+
+| Without AskWithAI | What goes wrong |
+| --- | --- |
+| Return every item to the main reasoning model | Fills the context window with routine cases and defeats the point of Code Mode |
+| Call a cheap model directly in the script | Uncalibrated confidence, no awareness of uneven mistake costs, silent misses, and no learning from outcomes |
+
+With AskWithAI, the script calls a runtime like any other function. Routine cases come back in milliseconds. Borderline or high-stakes cases get a stronger opinion or wait for a person. Real outcomes reported later improve the runtime.
+
+## Example: triage and filter in one script
+
+An agent wants the open issues that represent real customer-facing regressions. Plain code fetches and joins; AskWithAI judges each issue, so only the urgent ones enter the main model's context.
+
+```ts
+const issues = await linear.listIssues({ team: "core", state: "open" });
+const stats = await Promise.all(
+  issues.items.map((i) => sentry.getIssueStats({ query: i.identifier }))
+);
+
+const checks = await Promise.all(
+  issues.items.map((i, idx) =>
+    askwithai.decide({
+      runtime: "acme/incident-triage",
+      input: {
+        id: i.identifier,
+        title: i.title,
+        events24h: stats[idx].count24h,
+        p95Ms: stats[idx].p95Ms,
+      },
+    })
+  )
+);
+
+// Only urgent items, or ones paused for a person, go back to the model.
+return issues.items
+  .map((i, idx) => ({ id: i.identifier, title: i.title, result: checks[idx] }))
+  .filter(({ result }) =>
+    result.status !== "decided" ||
+    result.decisions.severity?.answer === "p0_customer_impact"
+  );
+```
+
+When the set is large, use a **batch** decision instead of a loop. The script passes the whole array in one call with a shared `maxBudgetUsd`, and AskWithAI spends the reasoning budget on the riskiest items across the whole set. See [Batch decisions](/batch).
+
+## Example: guardrailed bulk actions
+
+A billing agent processes pending refunds inside one turn and branches on the status AskWithAI returns.
+
+```ts
+const pending = await shopify.listRefundRequests({ status: "open" });
+const needsAttention = [];
+
+for (const req of pending.items) {
+  let res = await askwithai.decide({ runtime: "acme/payment-refund", input: req });
+
+  // AskWithAI can ask for a missing fact; fetch it and resume in the same turn.
+  if (res.status === "input_required" && res.inputRequests?.[0]?.field === "delivery_status") {
+    const tracking = await carrier.getStatus({ trackingNumber: req.trackingNumber });
+    res = await askwithai.answer_input({
+      decisionId: res.id,
+      field: "delivery_status",
+      value: tracking.status,
+      expectedVersion: res.inputRequests[0].expectedVersion,
+    });
+  }
+
+  if (res.status === "decided" && res.decisions.refund?.answer === "approve") {
+    await stripe.issueRefund({ chargeId: req.chargeId, amount: req.amount });
+  } else if (res.status !== "decided") {
+    // Never guess in code for high-stakes or uncertain cases.
+    needsAttention.push({ orderId: req.orderId, decisionId: res.id, status: res.status });
+  }
+}
+
+return { processed: pending.items.length, needsAttention };
+```
+
+Notice the three outcomes: approved routine refunds execute, missing facts are fetched automatically, and risky cases stay safely in Expert Review without blocking the rest of the loop.
+
+## Example: health checks without context bloat
+
+Code Mode is also useful for operating AskWithAI itself. One script can read runtimes, stats, and recent decisions, and return only what needs attention.
+
+```ts
+const { runtimes } = await askwithai.list_runtimes({});
+const stats = await Promise.all(
+  runtimes.map((r) => askwithai.runtime_stats({ runtime: r.runtime, window: "7d" }))
+);
+
+return runtimes
+  .map((r, idx) => ({ runtime: r.runtime, stats: stats[idx] }))
+  .filter(({ stats: s }) =>
+    (s.driftAlerts?.length ?? 0) > 0 || (s.shadow?.disagreements ?? 0) > 0
+  );
+```
+
+## Two ways to connect
+
+AskWithAI speaks the Model Context Protocol (MCP) over HTTP. There are two endpoints, and they serve different jobs.
+
+| Endpoint | Use it when | What you get |
+| --- | --- | --- |
+| `POST /api/mcp/{owner}/{runtime}` | You want one runtime with exact types | Pre-bound `decide` and `decide_batch` tools whose input and output schemas are compiled from that runtime's schema and labels |
+| `POST /api/mcp` | You want the whole workspace | All 18 tools, each with `outputSchema` and `structuredContent` |
+
+The typed runtime endpoint is the best fit for Code Mode. Its schemas include the exact label enums, score bounds, and dynamic option hints, with no workspace tool-list bloat. To install it into a repository, run:
+
+```bash
+npx -p @askwithai/sdk askwithai skill add <owner>/<runtime>
+```
+
+That writes the runtime's generated `SKILL.md` and a typed `/api/mcp/{owner}/{runtime}` config into `.agents/skills/<runtime>/`.
+
+If you need the workspace endpoint with typed tools as well, append `?typedTools=1` (or send the header `X-AskWithAI-Typed-Tools: 1`). That adds `decide_<slug>` and `decide_batch_<slug>` tools for up to 25 active runtimes alongside the generic tools.
+
+## The 18 workspace tools
+
+Each tool checks the same key scope as its HTTP counterpart.
+
+| Tool | Scope | Does |
+| --- | --- | --- |
+| `list_runtimes` | `runtimes:read` | The workspace's runtimes with questions, input schemas, and serving modes |
+| `decide` | `decide` | Make a decision (`runtime`, `input`, optional `traceId`, `serving`, `escalate`) |
+| `decide_batch` | `decide` | Evaluate up to 1,000 items with a shared `maxBudgetUsd` |
+| `get_batch` | `decisions:read` | A batch's status, summary counts, spend, and results |
+| `get_decision` | `runtimes:read` | One decision with receipt, timeline, step journal, reviews, missing facts, and outcomes |
+| `list_decisions` | `decisions:read` | Recent decisions, filtered by status, tier, trace, time, or shadow disagreement |
+| `runtime_stats` | `decisions:read` | Cost, escalation, realized loss, shadow comparison, calibration, and drift |
+| `list_reviews` | `reviews` | Open reviews and missing facts |
+| `settle_review` | `reviews` | Settle a label review with its `expectedVersion` |
+| `answer_input` | `reviews` | Supply a missing fact and resume the decision |
+| `report_outcome` | `outcomes:write` | Report what really happened |
+| `add_decision_to_test_set` | `outcomes:write` | Save a decision and its right answer into a test set |
+| `set_serving_mode` | `runtimes:write` | Switch parity, shadow, or active |
+| `push_package` | `runtimes:write` | Save a decision package as a candidate version, or create the runtime |
+| `replay_version` | `runtimes:write` | Replay a candidate against the live version |
+| `check_release_gates` | `runtimes:read` | Run the release checks without promoting |
+| `start_stress_test` | `runtimes:write` | Start an edge-case stress test |
+| `get_stress_test` | `runtimes:read` | Read a stress test's progress and grouped questions |
+
+## Rules for scripts
+
+- **Prefer `decide_batch` in loops.** Pass `mode: "filter"` and `maxBudgetUsd` so the budget goes to the riskiest items.
+- **Never auto-settle `pending_review`.** Return those items to the person or leave them in Expert Review.
+- **Report outcomes.** When a later step confirms what happened — a chargeback arrived, a pull request was reverted — call `report_outcome` so the runtime stays calibrated against reality.
+- **Respect `input_required`.** Fetch the fact and call `answer_input`; do not invent the value.
+
+## Common mistakes
+
+| Mistake | What happens | Do this instead |
+| --- | --- | --- |
+| Looping `decide` over hundreds of items | Many round trips and no shared budget | Use `decide_batch` |
+| Using the workspace endpoint for one runtime | Bloated tool list and loose schemas | Point at `/api/mcp/{owner}/{runtime}` |
+| Branching on text instead of `structuredContent` | Fragile string parsing | Branch on typed fields |
+| Treating every non-`decided` status as an error | `pending_review` is a normal outcome | Handle each status explicitly |
+| Letting the script approve a review | Bypasses the person | Leave review items for a person |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Connect your agent" icon="plug" href="/connect-your-agent">
+    Install skills and add the MCP server to your coding agent.
+  </Card>
+  <Card title="Batch decisions" icon="layer-group" href="/batch">
+    Full and filter modes, shared budgets, and batch outcomes.
+  </Card>
+  <Card title="Serving modes" icon="toggle-on" href="/serving-modes">
+    Start in parity, watch in shadow, then go active.
+  </Card>
+  <Card title="SDK, CLI and Decision API" icon="terminal" href="/sdk-and-api">
+    The same capabilities over HTTP and from the SDK.
+  </Card>
+</CardGroup>

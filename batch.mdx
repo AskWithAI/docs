@@ -1,0 +1,178 @@
+---
+title: "Batch decisions"
+description: "Run one runtime across many items at once with a shared escalation budget: full or filter mode, sync and async batches, and batch outcomes."
+---
+
+Some decisions arrive one at a time. Others arrive as a pile: backfilling fraud checks, moderating every new listing, annotating a graph, or screening hundreds of agent traces before a person looks at them.
+
+A **batch** runs one runtime across many items in a single call, and — this is the useful part — spends a **shared escalation budget** across the whole set. The riskiest items get the second opinions, and the routine items stay on the fast tier.
+
+<Info>
+  A batch is not a loop of single decisions. AskWithAI runs the free rules and the fast model over every item first, then ranks the uncertain ones by **expected dollar loss saved per escalation dollar** and spends `maxBudgetUsd` from the top down.
+</Info>
+
+## When to use a batch
+
+| Situation | Single decision | Batch |
+| --- | --- | --- |
+| A user is waiting for one answer | ✅ | |
+| Backfilling 400 past orders | | ✅ |
+| Screening 200 agent traces after a run | | ✅ |
+| Streaming decisions as events arrive | ✅ | |
+| Re-checking a whole table under a fixed budget | | ✅ |
+
+## Full mode and filter mode
+
+Every batch has a `mode`. The two modes differ in what they **keep**, not in how they decide.
+
+| Mode | Decides about every item | Stores a full decision row for | Use when |
+| --- | --- | --- | --- |
+| `full` (default) | Yes | Every item, plus an Expert Review item whenever one escalates to a person | You want a normal decision record for each item |
+| `filter` | Yes | Only matched, escalated, or spot-checked items | You screen a lot and reject most of it |
+
+`filter` mode keeps your database small during high-rejection screening. Items that the fast tier confidently rejects get one rolled-up usage entry instead of a full row. Items that escalate to a person are excluded by default in `filter` mode; switch to `full` mode if you want those reviews opened.
+
+## A worked example: filtering agent traces
+
+Imagine you want the twenty most severe traces from a run, and you are willing to spend fifty cents on second opinions across the whole batch.
+
+```bash
+curl -s https://api.askwith.ai/v1/decide/acme/trace-judge/batch \
+  -H "Authorization: Bearer $ASKWITHAI_API_KEY" \
+  -H "content-type: application/json" \
+  -d '{
+    "mode": "filter",
+    "maxBudgetUsd": 0.50,
+    "filter": { "question": "severity", "minExpectedScore": 2.5 },
+    "sortBy": "expectedScore",
+    "topK": 20,
+    "items": [
+      { "itemId": "trace_001", "input": { "summary": "Retried failing SQL tool 4 times" } },
+      { "itemId": "trace_002", "input": { "summary": "Completed cleanly in 2 steps" } }
+    ]
+  }'
+```
+
+Read that request in four parts:
+
+1. **`mode: "filter"`** — keep only what matches.
+2. **`maxBudgetUsd: 0.50`** — the most the whole batch may spend on escalation.
+3. **`filter`** — keep items whose `severity` score is expected to be at least 2.5.
+4. **`sortBy` and `topK`** — return the twenty highest expected scores, but still report the full match count.
+
+## Sync and async
+
+| Items | Behaviour | Response |
+| --- | --- | --- |
+| 1–50 | Runs synchronously | `200` with results |
+| 51–1,000, or any batch with `async: true` | Runs as a durable background job | `202` with a batch id |
+
+For an async batch, poll the batch until it finishes:
+
+```bash
+curl -s https://api.askwith.ai/v1/batches/bat_... \
+  -H "Authorization: Bearer $ASKWITHAI_API_KEY"
+```
+
+Until `status` is `completed`, the response carries progress counters. You can also pass a signed `callbackUrl` and let AskWithAI notify you when the batch is done.
+
+## Request fields
+
+<ParamField body="mode" type="string">
+  `full` (default) or `filter`. See the table above.
+</ParamField>
+
+<ParamField body="maxBudgetUsd" type="number">
+  Optional cap on escalation spend across the whole batch. Items that still wanted escalation after the cap is spent are marked `budgetDeferred: true` and keep their calibrated fast answer — unless the calibration gate forbids answering fast alone.
+</ParamField>
+
+<ParamField body="filter" type="object">
+  A match rule for `filter` mode: `question`, plus any combination of `equals`, `in`, `notNone`, `minScore`, `maxScore`, `minExpectedScore`, and `minProbability`.
+</ParamField>
+
+<ParamField body="sortBy" type="string">
+  Descending sort for returned matches in `filter` mode: `expectedScore`, `probability`, or `lossNow`.
+</ParamField>
+
+<ParamField body="topK" type="number">
+  Cap on returned matches. `summary.matchedCount` always reports the full count before `topK`.
+</ParamField>
+
+<ParamField body="items" type="array" required>
+  Up to 1,000 items. Each has an `itemId` and an `input`.
+</ParamField>
+
+## Filter options
+
+| Option | Matches when | Best for |
+| --- | --- | --- |
+| `equals` | The answer equals a label | One exact outcome |
+| `in` | The answer is one of several labels | A shortlist of outcomes |
+| `notNone` | A dynamic `pick_one` answer is not "none" | Finding anything that matched |
+| `minScore` / `maxScore` | A score answer falls inside a range | Hard cut-offs |
+| `minExpectedScore` | The expected score is at least this | Ranking on a scale |
+| `minProbability` | The answer's chance is at least this | Confident matches only |
+
+`notNone` is for `pick_one` questions with `allowNone: true` and `optionsFrom`, where the answer set changes per item.
+
+## Batch outcomes
+
+Report what really happened for many items in one call, keyed by `itemId`:
+
+```bash
+curl -s https://api.askwith.ai/v1/batches/bat_.../outcomes \
+  -H "Authorization: Bearer $ASKWITHAI_API_KEY" \
+  -H "content-type: application/json" \
+  -d '{
+    "outcomes": [
+      { "itemId": "trace_001", "labels": { "severity": 3 }, "note": "Confirmed retry storm" },
+      { "itemId": "trace_002", "labels": { "severity": 0 } }
+    ]
+  }'
+```
+
+Each item is idempotent by `(decisionId, key)`. Batch outcomes feed the runtime's real-outcome test set and its realized mistake-loss statistics, the same as single outcomes do.
+
+<Note>
+  Send `Idempotency-Key` on the batch request to make retries safe. Re-sending the same key with the same payload replays the existing batch without charging twice.
+</Note>
+
+## Privacy
+
+Raw batch inputs are never stored in the batch record. For async batches, inputs are kept encrypted only until the batch finishes, then deleted. The results and decision rows keep the answers, receipts, and costs — not the raw inputs, unless you have turned on input storage for that runtime.
+
+## Endpoints
+
+| Method and path | What it does |
+| --- | --- |
+| `POST /v1/decide/{owner}/{runtime}/batch` | Run or enqueue a batch (up to 1,000 items) |
+| `GET /v1/batches/{id}` | Batch status, summary counters, and results |
+| `POST /v1/batches/{id}/outcomes` | Report outcomes for many items at once |
+| `GET /v1/runtimes/{owner}/{runtime}/batches` | Recent batch runs for a runtime |
+
+## Common mistakes
+
+| Mistake | What happens | Do this instead |
+| --- | --- | --- |
+| Sending 10,000 items | The request is rejected | Split into batches of at most 1,000 |
+| Expecting `full` semantics from `filter` | Rejected items have no full decision row | Use `full` when you need every record |
+| Setting no `maxBudgetUsd` | Every uncertain item can escalate and spend adds up | Cap it when screening large sets |
+| Ignoring `budgetDeferred` | Some items kept a fast answer because the cap ran out | Raise the cap or treat them as lower priority |
+| Polling too fast | Wasted requests | Poll `GET /v1/batches/{id}` a few seconds apart, or use `callbackUrl` |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="SDK, CLI and Decision API" icon="terminal" href="/sdk-and-api">
+    Every endpoint and the SDK methods that wrap them.
+  </Card>
+  <Card title="Code Mode and MCP" icon="code" href="/code-mode-and-mcp">
+    Why a batch call is the natural fit inside an agent script.
+  </Card>
+  <Card title="Receipts and data labels" icon="receipt" href="/receipts-and-data-labels">
+    Read what came back for each item.
+  </Card>
+  <Card title="Privacy and security" icon="lock" href="/privacy-and-security">
+    What is stored, what is deleted, and when.
+  </Card>
+</CardGroup>

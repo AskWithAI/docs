@@ -1,0 +1,123 @@
+---
+title: "Expert Review"
+description: "One list of everything only a person can settle, sorted by money at stake, where a ruling goes back to the agent and becomes a verified test case."
+---
+
+**Expert Review** is where a runtime hands over the cases only a person can settle. A person's answer is the most valuable thing a runtime can get: it goes back to the agent right away, and it becomes a verified test case for the next version.
+
+<Info>
+  **The rule that keeps it honest:** a ruling becomes a label; a missing fact does not. A fact is used for that one decision only.
+</Info>
+
+## Example: the $320 empty-box return
+
+The runtime has a person tier, so when a model is unsure and a lot is at stake, the decision answers `202` with `status: "pending_review"` and a provisional answer.
+
+The item in Expert Review reads:
+
+> **Needs your ruling** · $320 at stake · due in 1 hour
+> The models were unsure and a mistake could cost $320. Your answer goes back to the agent and becomes a test case.
+
+The reviewer reads the input and the receipt, settles it as **deny**, and writes "The customer returned an empty box." The agent receives the final answer on a signed webhook, and the ruling is saved as a test case.
+
+## The six kinds of item
+
+| Kind | Label on screen | Comes from | Settled with |
+| --- | --- | --- | --- |
+| `ruling` | Needs your ruling | A label review from the person tier, or a model that answered `needs_person` | Pick an answer, or settle through the API |
+| `fact` | Needs a fact | A decision waiting for one missing fact | Type it, or supply it through the API |
+| `rules_disagree` | Your rules disagree | An open Edge cases question | In the Platform |
+| `spot_check` | A spot check disagreed | An open spot-check lead | In the Platform, only if you know the right answer |
+| `traffic_changed` | Traffic changed | A drift or protection alert | Nothing to settle; links to spot checks |
+| `improvement_ready` | Improvement ready | A learned candidate that passed its checks | Release or discard it |
+
+With nothing waiting, the page shows a single empty state. The side navigation shows the count as a badge.
+
+## A second opinion from MeetWithAI
+
+Every item with 2 to 6 choices (or an improvement ready to release) includes **Consult MeetWithAI council** right in the review drawer. Clicking it opens a MeetWithAI council inline inside AskWithAI where multiple AI advisors weigh the options, surface key decision factors, and let you decide — settling the item automatically via signed webhook. Live rulings and `rules_disagree` deadlocks pre-warm a MeetWithAI council in the background and emit a signed `review.council_ready` webhook with the council links.
+
+## Settling by keyboard
+
+Expert Review is built for speed:
+
+- `1` to `9` picks an answer.
+- `r` writes a reason.
+- `Enter` settles and opens the next item.
+- `j` and `k` move between items.
+
+A one-sentence reason makes the ruling useful later: it can become a clarifying rule.
+
+## Label reviews
+
+When the person tier is used, the decision answers `202 pending_review` with a provisional answer. A person settles it in the Platform or through the API with the review's `expectedVersion`, which guards against settling a stale copy.
+
+At the deadline, the tier's `onTimeout` policy applies:
+
+| Policy | What happens at the deadline |
+| --- | --- |
+| `use_provisional` | The best answer so far becomes final |
+| `fallback_label` | A pre-set safe label is used |
+| `escalate_backup` | A backup reviewer is asked |
+| `fail_closed` | The decision fails rather than guess |
+
+## Missing facts
+
+Sometimes the models need one fact that is not in the input, such as "Which currency are these amounts in?" The decision pauses for it.
+
+<Steps>
+  <Step title="Who asks">
+    A reasoning or council tier may answer `needs_input: { field, question }` instead of a label. A runtime can also list facts in `requiredForDecision`, which are asked before any model runs.
+  </Step>
+  <Step title="Pause">
+    The decision answers `202` with `status: "input_required"` and the requests, and a signed `decision.input_required` webhook goes out.
+  </Step>
+  <Step title="Answer">
+    Your app, an agent, or a person supplies `{ field, value }`. The value is checked against the field's schema.
+  </Step>
+  <Step title="Resume">
+    The decision resumes from its journal. Finished steps are not repeated; only the steps that can use the new fact run again.
+  </Step>
+</Steps>
+
+Without an answer by the deadline (24 hours by default), the decision fails closed.
+
+<Warning>
+  A fact is never a label. It never becomes a test case, and a label cannot settle an input request.
+</Warning>
+
+## From the API, CLI and agents
+
+- `GET /v1/runtimes/{owner}/{runtime}/reviews?kind=` returns every item in one shape, money at stake first. It is read-only; each item names the route that settles it, and some items are Platform-only.
+- `askwithai review list|show|settle <owner/runtime>` works from a terminal.
+- The MCP tool `list_reviews` lets an agent read the queue.
+- Apps that embed their own review screen can use the web kit's review queue.
+
+Agents never settle an item that needs the Platform, and never approve a high-stakes improvement on their own.
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Treating a model disagreement as an answer | Only a person's ruling or a real outcome is a label |
+| Settling a fact as if it were a label | A fact is used for that one decision only |
+| Settling a stale review | Pass `expectedVersion` so a changed copy is refused |
+| Leaving the deadline policy as "guess" | Pick `fail_closed` or a safe fallback for high-stakes cases |
+| Letting an agent approve a costly change | High-cost changes need a signed-in person |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Testing" icon="flask" href="/testing">
+    How hard cases are found and measured.
+  </Card>
+  <Card title="Outcomes and learning" icon="arrow-trend-up" href="/outcomes-and-learning">
+    What happens to a ruling after it is settled.
+  </Card>
+  <Card title="Production safety" icon="shield-halved" href="/production-safety">
+    Spot checks and drift protection that send work here.
+  </Card>
+  <Card title="SDK, CLI and Decision API" icon="terminal" href="/sdk-and-api">
+    Settle a review or supply a fact from code.
+  </Card>
+</CardGroup>

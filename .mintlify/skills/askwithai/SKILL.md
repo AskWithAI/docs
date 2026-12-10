@@ -15,7 +15,8 @@ AskWithAI helps agents and applications make repeated decisions that are accurat
 
 ## Core concepts
 
-- **Decision Runtime**: One repeated decision (for example, `acme/payment-refund`) with its questions, rules, mistake costs, models, versions, and history.
+- **Decision Runtime** (and its **runtime bundle** folder: `runtime.yaml`, `rubrics/`, `tests/`): One repeated decision (for example, `acme/payment-refund`) with its questions, rules, mistake costs, models, versions, and history.
+- **AskWithAI Package (pack)**: A standard npm package declaring an `"askwithai"` manifest in `package.json` (`@askwithai/sdk/pack`) that bundles starter runtime bundles, agent skills, CLI commands, coding-agent hooks, and/or outcome connectors under one namespace.
 - **Decision API**: `POST /v1/decide/{owner}/{runtime}` — returns typed answers and a plain-language **receipt** (who answered, why, time, and cost).
 - **Control plane**: Plain code (never an LLM) that compares expected mistake cost (`chance of being wrong × mistake cost`) against the price of a second opinion.
 - **Serving modes**: Adopt safely in three steps — `parity` (return the fast model's answer unchanged), `shadow` (return parity while running routing in the background), and `active` (serve routed answers).
@@ -58,6 +59,8 @@ console.log(formatReceipt(decision).join("\n"));
 ## Common CLI workflows (`askwithai`)
 
 ```bash
+npx askwithai packs list --json
+npx askwithai <namespace> <command> --json
 npx askwithai init
 npx askwithai push ./payment-refund --runtime acme/payment-refund
 npx askwithai mode acme/payment-refund shadow

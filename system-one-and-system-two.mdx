@@ -1,0 +1,182 @@
+---
+title: "System One and System Two"
+description: "AskWithAI turns Daniel Kahneman's two kinds of thinking into one controlled loop: fast calibrated judgments, deliberate reasoning only when it pays, and plain code in between."
+---
+
+In *Thinking, Fast and Slow*, Daniel Kahneman separates two kinds of thinking. **System 1** is fast and intuitive. **System 2** is slow and deliberate. AskWithAI borrows that split and makes it software.
+
+The products that work best here are **System One models** — small, fast judgment models such as Jev, Gemini Decisions, Cloudflare Clef or Liquid D1. As TypeSafe puts it: *"Jev makes judgments, code makes decisions."* That sentence is the whole design.
+
+<Info>
+  **The core idea:** a fast model answers small, focused yes/no judgments in milliseconds. Plain code combines those judgments with exact facts and decides whether a mistake is expensive enough to justify slower reasoning. No model decides whether to escalate.
+</Info>
+
+## What System One does
+
+System One is the fast, intuitive layer. A fast decision model answers one small question at a time and returns a probability.
+
+| It is good at | It is bad at |
+| --- | --- |
+| "Does the customer want money back?" | "Read these six rules and pick the right action" |
+| "Is production down or unusable?" | "Weigh this conflicting policy and explain your reasoning" |
+| "Does this message report an unauthorized charge?" | "Work through a multi-step warranty calculation" |
+
+System One models are **not** scaled-down chat models. They do not spend reasoning tokens working through a chain of rules. They evaluate direct judgments about messy input, each in isolation, and return calibrated probabilities.
+
+<Note>
+  **A typed answer guarantees shape, not judgment.** A decision model always returns one of your options with probabilities summing to 1 — even when none of the options fit, when the input contradicts itself, or when a question needs multi-step math, counting, or date arithmetic that a single pass cannot do. Position bias (such as favoring the first option) tends to surface precisely where ability runs out. Because there is no written explanation to read, debugging a miss means splitting the question into smaller yes/no `signals` and checking which probability moved on the receipt. For an independent deep dive into decision-model behavior and failure modes, see Sergii Makarevych's [An overview of decision models](https://x.com/sermakarevich/status/2129969313083797951).
+</Note>
+
+## What System Two does
+
+System Two is the slow, deliberate layer. It steps in only when an uncertain judgment could flip the final decision into an expensive mistake. It can be:
+
+- a **reasoning model** that reads rules and weighs context,
+- an **evidence step** that fetches a fact first (a web page, a short script, a tool call),
+- a **council** of models from different vendors,
+- or **a person** in Expert Review.
+
+System Two is more accurate but slower and dearer. That is fine, because it runs on the small share of cases that need it.
+
+## Why fast models do not reason — and why that is a feature
+
+It is tempting to hand a fast model one big policy prompt and hope it reasons its way through. It will not, and the failure is quiet: noisy probabilities, overconfidence on edge cases, and escalation on routine work.
+
+Splitting the job fixes that:
+
+- **Clarity of design.** Priorities and exact facts live in plain code, where you can read, test and change them without prompt gymnastics.
+- **Observable receipts.** When a case takes an unexpected path, the receipt shows every judgment probability, every code-computed fact, and which rule matched. You can tell whether the bug was a bad judgment or a bad rule.
+- **Sharper calibration.** Small focused judgments produce crisp probabilities. A compound question produces a guess.
+- **Clean extendability.** A new exit path means one new signal, one code fact and one combining rule — without disturbing judgments you already validated.
+
+## The three-part division of labor
+
+| Part | Owns | Example |
+| --- | --- | --- |
+| **System One** | Soft judgments from text | "Is the customer completely blocked with no workaround?" |
+| **Plain code** | Exact facts, priority order, and mistake-cost math | "The amount is $240, so an 11% miss costs about $26" |
+| **System Two** | Reasoning, evidence, a council, or a person | A reasoning model reads the warranty and confirms "approve" |
+
+Mistake costs stay on the **final question**, never on the individual checks. The final question is what your app acts on, so that is where the risk lives.
+
+## A worked split: support ticket severity
+
+**Avoid:** asking a fast model to weigh an entire policy in one prompt.
+
+```yaml
+questions:
+  - key: severity
+    type: pick_one
+    prompt: Pick SEV1, SEV2, SEV3, or SEV4 based on whether they are blocked, production is down, or something is broken.
+    labels: [sev1, sev2, sev3, sev4]
+```
+
+**Prefer:** small yes/no checks, combined in plain code.
+
+```yaml
+questions:
+  - key: severity
+    type: pick_one
+    prompt: What is the incident severity of this support ticket?
+    labels: [sev1, sev2, sev3, sev4]
+
+signals:
+  - key: blocked_no_workaround
+    prompt: Is the customer completely blocked with no workaround?
+  - key: production_down
+    prompt: Did their production service go down or become unusable?
+  - key: product_broken
+    prompt: Is something in the product broken, crashing, or failing?
+
+combine:
+  - question: severity
+    rules:
+      - { all: { blocked_no_workaround: true }, answer: sev1 }
+      - { all: { production_down: true }, answer: sev2 }
+      - { all: { product_broken: true }, answer: sev3 }
+    default: sev4
+```
+
+AskWithAI sends the reachable checks in one fast call, propagates their probabilities through `combine`, and calibrates the combined `severity` distribution. Your cost matrix, release checks and outcomes stay attached to `severity`.
+
+<Note>
+  **A useful side effect:** routing runs on the combined final answer. If `blocked_no_workaround` is 99% true, the final severity is already 99% `sev1`, so an uncertain `product_broken` check (50/50) will not trigger a wasted escalation.
+</Note>
+
+## Mixing judgments with exact facts
+
+Many decisions combine soft judgments from text with exact facts from your database. Use `when` inside a `combine` rule to check exact input fields alongside signals:
+
+```yaml
+combine:
+  - question: action
+    rules:
+      - { all: { reports_unauthorized: true }, answer: fraud_team }
+      - all: { wants_money_back: true }
+        when:
+          - { key: claim_eligible, field: claim_eligible, op: eq, value: true }
+          - { key: amount_lte_25, field: amount, op: lte, value: 25 }
+        answer: refund_now
+      - all: { wants_money_back: true, money_is_tight: true }
+        when:
+          - { key: fee_on_file, field: fee_on_file, op: eq, value: true }
+        answer: waive_fee
+    default: answer
+```
+
+Plain code evaluates every `when` fact as exact true or false before the fast model runs. A model is never asked to guess math or check a database field.
+
+## What System Two is told when it escalates
+
+When a combined question escalates, AskWithAI does not just hand over the input. It tells the reasoning model:
+
+- which fast check was uncertain,
+- which code facts matched,
+- and, on strongly uneven mistakes, the costs in plain words so it reports an honest probability.
+
+That focus is why a second opinion is usually short and pointed instead of a second full analysis.
+
+## When to escalate instead of adding more checks
+
+Do not try to turn every nuanced judgment into dozens of tiny yes/no checks. If a decision genuinely requires weighing subtle context, reading conflicting evidence, or judging intent on a high-value case, keep the checks simple, let the fast tier report uncertainty, and let the router escalate to a reasoning model or a person.
+
+The test is simple: if a check only makes sense after reading a paragraph of policy, it is not a check. It is a System Two job.
+
+## What fast judgments make possible
+
+When a judgment takes milliseconds and costs a fraction of a cent, it stops being something you save for important moments. You can afford checks that would be too slow or too expensive with a reasoning model on every call:
+
+- **Replace brittle hooks, guardrails, and hard-coded checks.** Instead of maintaining rigid regular expressions, denylists, or fragile `if/else` chains for pre-action hooks, tool guardrails, pull-request checks, or workflow gates, replace each fuzzy check with its own small Decision Runtime. Exact facts stay in plain code (`rules` and `when`), while messy judgment runs on a fast decision model. Each check can be calibrated, backtested, upgraded, and improved independently — letting a product grow like a coordinated organization of small specialists rather than one tangled block of rigid logic.
+- **Check AI-written output before anyone sees it.** Before an agent's answer reaches a person, ask whether each claim is supported by the sources it was given and whether it answers the question that was asked. Hold the answer, or send it for a second look, when a check fails.
+- **Check while things are still happening.** On a live conversation or a stream of events, a check can run on every update instead of only at the end, so the answer is ready sooner.
+- **Decide whether the expensive step runs at all.** Let a fast check say whether anything changed or needs action, and call the slow model only when it does. Most updates then cost a fast check and nothing more.
+- **Ask several things at once.** One batched fast call can answer many yes/no checks together, such as which tools or data sources a turn needs, instead of one slow call that reasons through all of them.
+
+When delay matters, as it does on a live call, set `delayCostPerSecondUsd` so the router counts waiting time as a cost. It then asks for a second opinion only when the expected saving is worth the wait. See [Routing](/routing).
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Asking the fast model to apply a whole policy | Ask small, focused judgments and combine them in code |
+| Asking a model "is the amount $25 or less?" | Check the amount in `when` or a rule |
+| Putting mistake costs on each signal | Put them on the final question |
+| Splitting everything into tiny checks | Keep genuinely subtle cases for System Two |
+| Letting a model decide to escalate | Let expected loss in plain code decide |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Routing" icon="route" href="/routing">
+    The expected-loss math, the four layers, and the cost safeguard.
+  </Card>
+  <Card title="Questions and signals" icon="circle-question" href="/questions-and-signals">
+    Write checks that produce sharp probabilities, plus the iteration loop when a case is wrong.
+  </Card>
+  <Card title="Score questions" icon="ranking-star" href="/score-questions">
+    Answers on a numbered scale, where a near miss costs less than a far one.
+  </Card>
+  <Card title="Measured results" icon="chart-line" href="/measured-results">
+    What routing actually saved, with sample sizes and intervals.
+  </Card>
+</CardGroup>

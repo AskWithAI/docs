@@ -1,48 +1,90 @@
 ---
 title: "Overview"
-description: "AskWithAI is the Decision Runtime Platform — helping AI agents and apps make decisions that are accurate, fast, and always improving."
+description: "AskWithAI is the Decision Runtime Platform. It pairs a fast calibrated model with plain-code routing and asks for slower thinking only when a mistake would cost more than a second opinion."
 ---
 
-AskWithAI is the **Decision Runtime Platform**. It helps your agents and applications make repeated decisions — like approving a refund, triaging a support ticket, or checking a command before running it — at the speed and low cost of a small model, with the accuracy of a reasoning model whenever the stakes are high.
+AskWithAI is the **Decision Runtime Platform**. It helps your agents and applications make the same kind of decision thousands of times — approving a refund, triaging a support ticket, checking whether a payment is fraud — at the speed and cost of a small model, with the care of a reasoning model when the stakes are high.
 
 <Info>
-  **The core idea in one sentence:** A fast, calibrated model answers routine cases in milliseconds; plain code escalates to a stronger model or a human expert only when the expected cost of a mistake is higher than the cost of a second opinion.
+  **The core idea in one sentence:** a fast, calibrated model answers routine cases in milliseconds; plain code escalates to slower reasoning or a person only when the expected cost of a mistake is higher than the cost of asking.
 </Info>
+
+## Two kinds of thinking, one controlled loop
+
+AskWithAI borrows the split Daniel Kahneman made famous in *Thinking, Fast and Slow*:
+
+- **System One** is fast, intuitive judgment. AskWithAI uses a small, calibrated decision model for this.
+- **System Two** is slower, deliberate reasoning. AskWithAI uses a reasoning model, an evidence step, a council of models, or a person for this.
+
+Plain code sits between them and decides which one a request needs. It is not a third kind of thinking; it is the referee.
+
+| Part | What it does | Speed and cost | Example |
+| --- | --- | --- | --- |
+| **System One judgment** | A fast model answers small, focused yes/no questions with a calibrated probability | Milliseconds, a fraction of a cent | "Does the customer want money back?" — 99% |
+| **Plain code** | Checks exact facts, combines judgments in priority order, and does the mistake-cost math | Under a millisecond, free | "The amount is $240, and 11% × $240 is about $26" |
+| **System Two** | Reads rules, gathers evidence, weighs context, or makes a judgement call | Seconds to hours, cents to dollars | A reasoning model reads the warranty policy and confirms "approve" |
+
+The important part is that **no model decides whether to escalate**. That choice is ordinary code, so it is predictable, testable, and cheap to audit.
 
 ## Why route instead of picking one model?
 
-When an agent has to make the same kind of decision thousands of times a day, picking a single model forces an awkward trade-off:
+Picking one model for a repeated decision forces an awkward trade-off:
 
 | Approach | Routine cases | Hard or high-stakes cases |
 | --- | --- | --- |
-| **Fast model alone** | Fast and cheap | Misses nuanced edge cases, leading to costly mistakes |
+| **Fast model alone** | Fast and cheap | Misses nuanced edge cases, which causes costly mistakes |
 | **Reasoning model alone** | Accurate, but slow and expensive on every call | Accurate, at full reasoning latency and cost |
-| **AskWithAI Decision Runtime** | Fast model handles them alone (low cost, low latency) | Uncertain or high-stakes cases automatically get a second opinion |
+| **AskWithAI Decision Runtime** | The fast model handles them alone, at low cost and low delay | Uncertain or high-stakes cases automatically get a second opinion |
 
-Every decision is recorded with a **receipt** and later linked to its **real outcome**. That lets you measure a runtime by what its mistakes actually cost — not just raw accuracy — and improve it from real-world results.
+Every decision is recorded with a **receipt** and can later be linked to its **real outcome**. That lets you measure a runtime by what its mistakes actually cost, not just by how often it is right.
 
-## Core concepts at a glance
+## A decision, start to finish
 
-New to decision runtimes? These breakout cards spell out the six terms you will see throughout AskWithAI.
+Take the Payment Refund template. A customer asks for a **$240 refund** on a monitor bought 34 days ago, saying it broke under its 1-year warranty.
+
+1. **The fast model answers in 71 ms:** "approve", 89% sure.
+2. **Plain code does the math:** a wrong approval would lose $240. An 11% chance of losing $240 is about $26 of expected loss. A second opinion costs about 1.5 cents, so it is worth asking.
+3. **The runtime escalates:** a reasoning model reads the warranty rule and also answers "approve".
+4. **Your app gets the answer and a receipt:** who answered, why, how long it took, and what it cost.
+5. **The real outcome arrives later:** the refund was valid. It becomes a test case, and the next version is checked against it before release.
+
+Compare a **$320 refund** where the customer returned an empty box. The fast model is 97% sure it should deny, and a wrong denial costs only $15 in goodwill. A second opinion could not change the answer enough to be worth paying for, so the fast answer stands.
+
+## What you build
+
+A **Decision Runtime** is one repeated decision, with its questions, rules, mistake costs, models, versions, and history. Examples: `acme/payment-refund`, `acme/support-severity`, `acme/agent-guardrail`, `acme/pr-risk-check`.
+
+Teams also use Decision Runtimes across software engineering to replace brittle hooks, guardrails, keyword filters, and hard-coded checks with small pieces of intelligence that can be tuned, tested, and improved independently — without coupling every edge case into rigid application code. See [What fast judgments make possible](/system-one-and-system-two#what-fast-judgments-make-possible).
+
+Its interface is the **Decision API**. Your app sends an input to `POST /v1/decide/{owner}/{runtime}` and gets back typed answers plus a receipt.
+
+## How the work is organized
+
+The AskWithAI Platform has one page per stage, in the order work happens.
+
+| Stage | What you do there |
+| --- | --- |
+| **Overview** | See where the runtime stands and what to do next |
+| **Expert Review** | Settle the cases only a person can settle |
+| **Design** | Write questions, checks and rules, and set mistake costs and models |
+| **Test** | Run benchmarks, release checks, model comparisons and edge cases |
+| **Deploy** | Serve real traffic, watch spot checks, and control spending |
+| **Improve** | Turn rulings and real outcomes into a better, checked version |
+
+## What makes AskWithAI different
 
 <CardGroup cols={2}>
-  <Card title="Decision Runtime" icon="cpu">
-    One repeated decision your app or agent asks — with its questions, rules, mistake costs, models, versions, and history. For example: `acme/payment-refund`.
+  <Card title="Mistakes are priced" icon="scale-balanced">
+    You set what each kind of wrong answer costs in dollars. That number, not raw accuracy, decides when a second opinion is worth paying for.
   </Card>
-  <Card title="Control plane" icon="sliders">
-    The plain code inside a runtime that decides, for each request, whether a second opinion is worth paying for. AskWithAI never asks an LLM whether to escalate.
+  <Card title="Confidence must be honest" icon="gauge-high">
+    A fast model that says "90% sure" should be right about 90% of the time. AskWithAI measures calibration and blocks overconfident answers from standing alone.
   </Card>
-  <Card title="Mistake cost" icon="scale-balanced">
-    What a wrong answer costs you, in dollars, set per kind of mistake. Wrongly approving a $240 refund loses $240; wrongly denying a valid one might cost $15 in goodwill.
+  <Card title="Plain code decides" icon="code">
+    Routing, release checks and audits are ordinary code. No model is ever asked whether it needs help.
   </Card>
-  <Card title="Honest confidence (calibration)" icon="gauge-high">
-    Whether a model that says it is "90% sure" is actually right about 90% of the time. AskWithAI measures calibration and blocks overconfident fast models from answering alone.
-  </Card>
-  <Card title="Receipt" icon="receipt">
-    What comes back with every decision: the answer, which tier answered, why it escalated (or did not), how long it took, and what it cost.
-  </Card>
-  <Card title="Expert Review" icon="user-check">
-    The queue of cases that only a person can settle — high-stakes uncertainty, missing facts, or rule disagreements. Each ruling becomes a verified test case.
+  <Card title="Only truth teaches it" icon="badge-check">
+    A person's ruling or a real outcome can become a test label. Two models disagreeing is a lead to investigate, never a right answer.
   </Card>
 </CardGroup>
 
@@ -50,15 +92,15 @@ New to decision runtimes? These breakout cards spell out the six terms you will 
 
 <CardGroup cols={2}>
   <Card title="Quickstart" icon="rocket" href="/quickstart">
-    Install `@askwithai/sdk`, make your first decision, and adopt safely with parity, shadow, and active modes.
+    Make your first decision, read its receipt, report an outcome, and roll out in parity, shadow, then active mode.
   </Card>
-  <Card title="How decisions work" icon="diagram-project" href="/how-it-works">
-    Walk through a real refund example to see the escalation ladder, mistake-cost math, and outcome learning.
+  <Card title="How a decision is made" icon="diagram-project" href="/how-it-works">
+    Follow one refund through the escalation ladder, then see the three lanes side by side.
   </Card>
-  <Card title="SDK, CLI & Decision API" icon="code" href="/sdk-and-api">
-    Call your Decision Runtime from TypeScript, your terminal, or any HTTP client.
+  <Card title="System One and System Two" icon="brain" href="/system-one-and-system-two">
+    The thinking model behind AskWithAI, and why fast models answer small questions better than large policies.
   </Card>
-  <Card title="Connect your agent" icon="bot" href="/connect-your-agent">
-    Give Claude Code, Cursor, Codex, or Windsurf full AskWithAI skills with a single command.
+  <Card title="SDK, CLI and Decision API" icon="terminal" href="/sdk-and-api">
+    Call a runtime from TypeScript, your terminal, or any HTTP client.
   </Card>
 </CardGroup>

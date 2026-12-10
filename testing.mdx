@@ -1,0 +1,173 @@
+---
+title: "Testing"
+description: "Benchmarks, calibration, six release checks, model comparisons, the trade-off playground and edge cases: how a version is proven before it takes real traffic."
+---
+
+A runtime that tested well can still fail in production. Testing is how you know a version is good **before** it touches real traffic, and how you prove a new version is better than the live one on the same cases.
+
+Two checks stand between a new version and your users. **Calibration** asks whether the fast model is honest about how sure it is. **Release checks** compare the new version with the live one and block it if anything got worse.
+
+## Test sets and splits
+
+A test set is a list of examples, each with an input, the right answer per question, a split and an evidence level.
+
+```json
+{"id":"ord-10","input":{"order_id":"ord-10","item":"27-inch 4K monitor","amount":240,"days_since_purchase":34,"reason":"Factory defect under 1-year warranty."},"labels":{"approve_refund":"approve"},"split":"holdout"}
+```
+
+| Split | What it is for |
+| --- | --- |
+| `tune` | Fits calibration and the unsure band |
+| `hard` | Deliberately tricky boundary cases |
+| `holdout` | Reports the numbers and runs the release checks |
+
+Why `hard` matters: a band tuned on easy cases alone escalates nothing, and an overconfident fast model hides its misses on easy cases.
+
+**Only people and real outcomes make labels.** A model disagreement can never be imported as a right answer. An uploaded answer key counts only because a person supplied it.
+
+## How a benchmark runs
+
+<Steps>
+  <Step title="Confirm the estimate">
+    You approve an upfront cost estimate and a dollar cap. Saved answers from earlier runs are reused for free.
+  </Step>
+  <Step title="Every tier answers every case once">
+    The fast model, the general model (if configured), the reasoning model and any tiers you switched on. A person tier is assumed to answer correctly at its configured price and delay.
+  </Step>
+  <Step title="Answers are saved with a fingerprint">
+    The fingerprint covers each tier's model, rubric, checks and questions, so a model is never paid twice for the same case with the same settings.
+  </Step>
+  <Step title="Strategies are scored">
+    Fast alone, general alone, reasoning alone, and AskWithAI routing, plus a per-question breakdown.
+  </Step>
+</Steps>
+
+A benchmark on demo answers shows how the screens work, not how good the runtime is. The source label (SIMULATED, RECORDED or LIVE) is on every run.
+
+## Reading the numbers
+
+**Mistake cost per 1,000 decisions** (expected loss) is the main number, reported with a 95% interval. Beside it sit:
+
+| Number | What it tells you |
+| --- | --- |
+| Compute per 1,000 | What the models cost |
+| Escalation share | How often a second opinion was used |
+| 95th-percentile latency | What the slowest calls felt like |
+| Accuracy, with a Wilson interval | How often the answer was right |
+
+Example from the Payment Refund template's recorded run (9 holdout cases — a demonstration, not a measurement):
+
+| Strategy | Right | Mistake cost | Compute per 1,000 | Escalated |
+| --- | --- | --- | --- | --- |
+| Fast model only | 9 of 9 | $0 | $0.016 | 0% |
+| Reasoning model only | 9 of 9 | $0 | $0.21 | 100% |
+| AskWithAI routing | 9 of 9 | $0 | $0.17 | 78% |
+
+Routing escalates often here because a wrong approval loses the full refund amount. Two added rules let the fast model handle these cases alone, which is exactly the kind of improvement a benchmark should reveal.
+
+<Note>
+  **Small samples warn you.** Below 200 holdout cases, a warning says the sample is small. Every number on this site follows the same rule: sample size and interval, always.
+</Note>
+
+## Calibration: fit, then check
+
+Calibration matters because the whole cost check depends on the fast model's confidence being honest. A model that says "90% sure" should be right about 90% of the time.
+
+1. **Fit.** On the `tune` split, three corrections are fitted (temperature scaling, two-parameter Platt scaling and isotonic regression), and the one with the lowest cross-validated log-loss is kept. Below 20 cases, no correction is applied.
+2. **Measure.** On `hard` and `holdout`, calibration error is measured, plus the share of wrong answers stated at 80% or higher.
+3. **Check.** The fast model may answer alone only when there are at least 20 hard and holdout cases, the calibrated error is at most 0.10, and no more than half of the hard-split mistakes were that confident.
+
+If the check fails, the fast model may not answer alone, and every question escalates until a correction or a better version fixes it.
+
+### What calibration and thresholds depend on
+
+Independent evaluations of decision models (see [An overview of decision models](https://x.com/sermakarevich/status/2129969313083797951)) highlight five rules to keep in mind before trusting any live gate:
+
+- **Calibration belongs to the model and your dataset together — never to a vendor's model card.** A sample made only of easy cases lands everything in the top confidence bin and produces a meaningless calibration score. Include `hard` and borderline cases so calibration is measured where the model is sometimes wrong.
+- **Thresholds belong to one model version and one rubric text.** Rewording criteria (rubric drift) or changing a model version invalidates an earlier threshold. That is why AskWithAI fingerprints every tier's model, rubric, and checks and requires a fresh benchmark before promoting a change.
+- **A confidence gate catches unsure errors, not confident ones.** Raising a cutoff higher will not remove confident mistakes — catching those requires a different second-stage model, background [spot checks](/production-safety#spot-checks), or structural input rules.
+- **Probe beyond plain accuracy.** Check the natural run-to-run noise floor on borderline cases (using repeated regression trials), swap option order and pad wrong options (position bias surfaces on items the model cannot solve), and test distractor text, tone shifts, and injected or recency-based claims before going live.
+- **Keep your labelled sample portable.** Hosted models and judges retire or change behavior over time. Your human-labelled test set, `runtime.yaml`, and release checks are the durable asset — keeping them in AskWithAI lets you compare and swap providers in **Compare models** without starting over.
+
+## The six release checks
+
+Promotion runs the checks on the newest benchmark whose saved answers match every tier's current settings.
+
+| Check | Fails when |
+| --- | --- |
+| **Expected loss** | Holdout mistake cost per 1,000 rises above the live version's, plus tolerance |
+| **Per-question loss** | On a runtime with several questions, any one question gets worse beyond tolerance |
+| **Escalation and cost** | Escalation share or compute goes above the limits you set |
+| **Calibration** | The calibration check fails |
+| **Speed** | 95th-percentile latency goes above your limit |
+| **Regression suite** | Any regression case is answered wrong, or errors, on any trial |
+
+The report also lists cases the candidate **fixed** and **broke**, with sample ids.
+
+**No matching benchmark?** After you edit a rubric or swap a model, promotion fails with a benchmark check asking for a new one. You can still promote with a written reason of at least 10 characters; it is stored on the version with who wrote it.
+
+## Compare models
+
+Compare models answers "which fast model and which second-opinion model should this runtime use?" Pick candidates for each role, and AskWithAI tries every pairing on the same test cases.
+
+- Each model answers each case **at most once**, and saved answers are reused. Trying 3 × 3 pairings costs about as much as running 6 models, not 9 pairs.
+- Routine and hard cases are scored separately.
+- A fast model that is more confident than it is right is marked **Overconfident**, because it hides risky cases from routing.
+- Choosing a pairing creates a candidate version. Live traffic is untouched until it passes its release checks.
+
+## The trade-off playground
+
+The **Trade-offs** view asks "what if mistakes cost more, or less?" A slider multiplies your mistake costs, and you watch each strategy respond.
+
+| Strategy | What happens as mistakes get dearer |
+| --- | --- |
+| Fast model only | Mistake cost simply grows; it never escalates |
+| AskWithAI ladder | Sends more cases for a second opinion, keeping mistake cost low |
+| Reasoning model only | Escalates every case; cost and latency stay high |
+
+It uses answers already saved from a benchmark, so moving the slider costs nothing. Only recorded or live answers are used; demo answers would make every strategy look the same.
+
+## Edge cases: stress-test your rules
+
+Your rules always leave some cases unclear. **Edge cases** finds them before your customers do.
+
+AskWithAI writes tricky cases near the boundaries of your rules, asks models from several vendors to answer each one, and shows you only the few they disagree on. Your rulings become clearer rules.
+
+```text
+25 cases, about $0.35, at most 3 questions for you.
+```
+
+- At most 3 questions by default; near-duplicate disagreements are grouped into one.
+- Agreement is **not** a label. Agreed cases are saved as practice cases with no answer; only your ruling becomes a label.
+- Your rulings come back as a proposed rule change, saved as a candidate version that must pass its release checks.
+
+## Canary rollout
+
+When a canary is enabled, a share of live calls is also answered in the background by the previous version for a set time after promotion. If the two disagree on more than a set fraction of at least 20 compared calls, the previous version is restored and an alert is sent.
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Testing only on easy cases | Add `hard` cases; they reveal an overconfident fast model |
+| Comparing accuracy alone | Compare mistake cost with its interval |
+| Editing a live version | Save a candidate and promote it |
+| Skipping the benchmark after a rubric change | Run a fresh benchmark; the fingerprint changed |
+| Treating a demo benchmark as a result | Read the label; only LIVE counts |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Expert Review" icon="user-check" href="/expert-review">
+    How hard cases reach a person and become verified test cases.
+  </Card>
+  <Card title="Outcomes and learning" icon="arrow-trend-up" href="/outcomes-and-learning">
+    How settled cases turn into a better version.
+  </Card>
+  <Card title="Serving modes" icon="toggle-on" href="/serving-modes">
+    Roll out in parity, shadow, then active.
+  </Card>
+  <Card title="Measured results" icon="chart-line" href="/measured-results">
+    What routing actually measured, with sample sizes and intervals.
+  </Card>
+</CardGroup>

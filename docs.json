@@ -11,24 +11,45 @@
   "navigation": {
     "pages": [
       {
-        "group": "Getting Started",
-        "pages": [
-          "index",
-          "quickstart"
-        ]
+        "group": "Get started",
+        "pages": ["index", "quickstart"]
       },
       {
-        "group": "Core Concepts",
+        "group": "Core concepts",
         "pages": [
           "how-it-works",
-          "sdk-and-api"
+          "system-one-and-system-two",
+          "routing",
+          "questions-and-signals",
+          "score-questions",
+          "receipts-and-data-labels"
         ]
       },
       {
-        "group": "AI Agents",
+        "group": "Build and test",
         "pages": [
+          "platform-stages",
+          "testing",
+          "expert-review",
+          "outcomes-and-learning"
+        ]
+      },
+      {
+        "group": "Run in production",
+        "pages": ["serving-modes", "production-safety", "privacy-and-security"]
+      },
+      {
+        "group": "Integrate",
+        "pages": [
+          "sdk-and-api",
+          "batch",
+          "code-mode-and-mcp",
           "connect-your-agent"
         ]
+      },
+      {
+        "group": "Reference",
+        "pages": ["glossary", "measured-results"]
       }
     ],
     "global": {
@@ -59,7 +80,7 @@
     ],
     "primary": {
       "type": "button",
-      "label": "Open Platform",
+      "label": "askwith.ai",
       "href": "https://askwith.ai"
     }
   },

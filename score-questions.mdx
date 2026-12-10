@@ -1,0 +1,114 @@
+---
+title: "Score questions"
+description: "Ask for a level on an ordered scale so a near miss costs less than a far one, and a split answer escalates by itself."
+---
+
+Some decisions are not a choice between unrelated answers. They are a level on a scale: how strong is this link, how risky is this account, how severe is this incident. For those, a **score question** asks for a number and prices mistakes by distance.
+
+Every fast decision model AskWithAI supports answers this shape natively. The model returns a probability for every level, so AskWithAI can tell an answer that is sure of "2" from one split between "0" and "4" — even though both average to 2.
+
+## When to use a score question
+
+| Use a score question when | Use `pick_one` when |
+| --- | --- |
+| Answers have a natural order | Answers have no order |
+| A near miss is better than a far one | Every wrong answer is equally wrong |
+| Strength, risk, severity, confidence | Billing, technical, security, category |
+
+If answering "3" when the truth is "2" is much better than answering "0", the scale should be a score.
+
+## Writing one
+
+```yaml
+questions:
+  - key: causal_strength
+    type: score
+    prompt: How strongly does node A cause or directly depend on node B?
+    levels: [0, 1, 2, 3, 4]
+    legend:
+      "0": Unrelated or incidental mention
+      "1": Weak indirect connection
+      "2": Moderate supporting relationship
+      "3": Strong direct dependency
+      "4": Direct root cause or hard prerequisite
+
+scoreCosts:
+  causal_strength:
+    underScorePerStep: 40    # answering 1 when the truth is 3 costs 2 × $40 = $80
+    overScorePerStep: 10     # answering 4 when the truth is 2 costs 2 × $10 = $20
+    curve: linear            # or quadratic: two levels off costs four steps
+```
+
+- `levels` are whole numbers counting up by one, from 2 to 11 levels.
+- `legend` is what each level means, sent to every model.
+- The levels become the question's labels as text (`"0"` to `"4"`), so rules, test cases, outcomes and Expert Review rulings treat them like any label.
+- A per-step cost may be a number, a formula over input fields, or `{ formula, fallback }`, like any mistake cost.
+
+In the **Design** stage, a score question appears as "Numbered scale from 0 to 4" with each level's meaning, and its mistake costs as two amounts: each level too low, and each level too high.
+
+## How routing treats a score
+
+Routing is the same cost check as for every question: pick the level with the lowest expected loss, and escalate when a second opinion lowers that loss by more than it costs.
+
+| Fast answer | What happens |
+| --- | --- |
+| Sharp (all probability on "2") | No expected loss; stays on the fast model |
+| Split (half on "0", half on "4") | Expected loss of at least $20 with the costs above; escalates |
+| Uneven costs | The answer moves toward the cheaper direction of mistake |
+
+When under-scoring costs four times as much as over-scoring, an answer that is 50% "1" and 40% "2" is answered "2": betting one level high is the cheaper mistake.
+
+Escalation prompts tell the reasoning model the scale, each level's meaning, and which direction of mistake is cheaper. A reasoning model may answer with the level as a number and an optional distribution over the levels.
+
+## What comes back
+
+| Where | Field | Meaning |
+| --- | --- | --- |
+| `/v1/decide` | `decisions.<key>.answer` | The chosen level, as text |
+| `/v1/decide` | `decisions.<key>.expectedScore` | The average level, weighted by probability |
+| `/v1/decide` | `decisions.<key>.scoreStdDev` | The spread, in levels. Large when the answer is split |
+| Benchmarks | `meanAbsoluteError` | How many levels off the answers were, on average |
+
+Every receipt also shows the expected score and its spread, so a split answer is visible at a glance: **2.0 ± 2.0** means the model is torn between 0 and 4.
+
+## Learning from settled scores
+
+The **Improve** stage reads the fast model's recorded distribution on each settled decision and counts how far, and in which direction, each answer missed.
+
+<AccordionGroup>
+  <Accordion title="A confused boundary" icon="arrows-left-right">
+    When most misses sit between the same two adjacent levels (say 2 answered for a true 3), the candidate adds a "Learned boundary:" sentence to the upper level's meaning. Every model then sees a sharper line between them.
+  </Accordion>
+  <Accordion title="A consistent lean" icon="arrow-trend-down">
+    When the fast model's average level is at least a quarter level too low or too high over 20 or more settled decisions, the candidate sets `scoreBias`. The fast model's distribution moves by that many levels after calibration, before routing picks an answer.
+  </Accordion>
+</AccordionGroup>
+
+Both are replayed and checked like any learned change before release.
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Using a score for unordered answers | Use `pick_one` for billing, technical or security categories |
+| Forgetting the `legend` | Write what each level means; it is sent to every model |
+| Setting equal under- and over-score costs when one direction hurts more | Set the two costs separately |
+| Skipping `scoreBias` when the model consistently leans | Report enough outcomes and let Improve fit a shift |
+| Expecting a split answer to stay on the fast model | A split answer escalates by design; that is the safeguard working |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Questions and signals" icon="circle-question" href="/questions-and-signals">
+    Yes/no checks, combine rules and exact facts in plain code.
+  </Card>
+  <Card title="Routing" icon="route" href="/routing">
+    The expected-loss math that prices distance on a scale.
+  </Card>
+  <Card title="Testing" icon="flask" href="/testing">
+    How to check a scale before release, including mean absolute error.
+  </Card>
+  <Card title="Outcomes and learning" icon="arrow-trend-up" href="/outcomes-and-learning">
+    How settled scores become boundary notes and bias corrections.
+  </Card>
+</CardGroup>

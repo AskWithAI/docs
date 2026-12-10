@@ -1,0 +1,131 @@
+---
+title: "Production safety"
+description: "Spot checks, drift protection, budget pressure, spend limits, durable decisions and evidence gathering: the safeguards that keep a live runtime trustworthy."
+---
+
+A runtime that tested well can still go wrong in production. Traffic changes, or a fast model develops a blind spot. The safeguards on this page catch that early, keep spending in proportion to what a decision is worth, and make sure a crash never loses work.
+
+<Info>
+  **Two rules hold throughout:** a disagreement is a lead, never a label; and safety always wins over budget.
+</Info>
+
+## Spot checks
+
+A stronger model quietly re-checks a small sample of confident fast answers in the background. Your app sees no added delay.
+
+- After a fast-only answer, the runtime's sampling rules are checked in order. For example: sample 5% of answers with $10 or more at risk, 3% near the unsure band, and 0.5% by default.
+- A daily cap pauses sampling once spent and raises an alert.
+- An optional blocked-case sample sends a share of fast-only blocks to Expert Review afterwards, because a blocked transaction never produces an outcome of its own. That ruling is a label only; it never changes the returned decision.
+- The spot check compares the stronger model with what the fast model thought most likely, not with the cost-weighted answer. With a $4 false block against a $600 missed fraud, blocking at 1% fraud probability is the right call, not a fast-model mistake.
+
+When inputs are not stored, the input is kept encrypted for at most 15 minutes and deleted as soon as the spot check finishes.
+
+## Four signals, never blended
+
+| Signal | Source | What it tells you |
+| --- | --- | --- |
+| Spot-check disagreement | Spot checks, weighted by 1 ÷ sampling rate | Early warning |
+| Confirmed error rate | Real outcomes and person rulings only | The ground truth |
+| Calibration drift | Calibration error on confirmed cases | Is the fast model still honest? |
+| Input drift | How far numeric routing fields moved from the test cases | New traffic patterns, before any outcome arrives |
+
+Keeping them separate matters: blending them hides whether a problem is a real error or just a noisy warning.
+
+## Drift protection
+
+Drift protection is **opt-in**, and it targets only the segment that changed, so normal traffic keeps its usual cost.
+
+- It fires when weighted disagreement is above 2% over at least 50 spot checks, or confirmed errors are above the trigger rate over at least 20 samples.
+- It widens the unsure band by 0.1 by default, scoped to the worst cluster's segment when there is one.
+- It never fires when escalation is already at your maximum; it raises a conflict alert instead.
+- It holds for a minimum time and reverts when both signals fall below half their triggers. Owners can revert it by hand.
+
+## Budget pressure
+
+Every 15 minutes, today's escalation spend is compared with the daily escalation budget, pro-rated to the time of day. The price multiplier in the routing rule moves by at most 0.05, between 0.5 and 2.0. The screens show it as **Budget pressure**: normal, raised or high.
+
+While drift protection is active, the controller does not raise the multiplier; it raises a conflict alert instead. It can never narrow a safety band.
+
+## Spend limits
+
+Spend limits keep model spending in proportion to what a decision is worth. They are checked in plain code before every paid step.
+
+| Limit | Set per | At the limit |
+| --- | --- | --- |
+| Per decision | `limits.maxCostPerDecisionUsd` and `limits.maxCostToLossRatio` (default 0.5) | The decision follows `limits.onBudget` |
+| Per runtime per day | `limits.spendCapUsdPerDay` | Fast tier only, or `429` if configured to fail |
+| Per API key per day | The key's `dailySpendCapUsd` | The same, for that key's calls only |
+
+A decision may spend at most half of the money at stake by default. A $0.01 order is never sent to a $0.018 reasoning call, because half of a cent is far below the price. A $240 refund can afford a second opinion many times over.
+
+When the next tier would go over budget, `onBudget` decides:
+
+- `best_so_far` (default): keep the best answer so far. With no answer, go to the person tier if there is one.
+- `person`: hand the questions to the person tier.
+- `pause`: stop with `status: "paused"`; the owner can raise the budget for that decision only.
+
+The person tier is not counted against the budget: it is where a decision goes when the models run out.
+
+## Durable decisions
+
+A decision is saved from its very first step. A crash, a deploy or a dropped connection never loses the work done so far, and never makes AskWithAI pay twice for a step that already finished.
+
+1. **Write first.** The decision exists with status `running` before any model is called.
+2. **Journal every step.** Each model call, council seat, person review and supplied fact is a journaled step with its result and cost.
+3. **Resume by replaying.** A finished step returns its stored result without calling the provider. A resumed run takes the same path.
+4. **One runner at a time.** A run holds a short lease, renewed at every step.
+5. **Bill once.** Billing happens in the same transaction that finishes the decision. An unfinished run is never billed.
+
+A retry with the same `Idempotency-Key` gets the same decision, resumed. A recovery sweep resumes running decisions whose lease expired. Long decisions answer `202`, and you can poll, wait up to 25 seconds in the request, or receive a signed webhook.
+
+| Status | Meaning |
+| --- | --- |
+| `running` | Still working |
+| `decided` | Finished, `200` |
+| `failed` | Finished with an error, `200` |
+| `pending_review` | A person is choosing a label, `202` |
+| `input_required` | Waiting for a fact, `202` |
+| `paused` | Out of budget, `202` |
+
+## Evidence gathering
+
+Some decisions need a fact that is not in the input. An **evidence tier** gathers it first, then a model rules with it in front of it. There are three kinds of step:
+
+| Step | What it does | Limits |
+| --- | --- | --- |
+| `browser_fetch` | Reads one page and keeps its title and text | Allowed domains only, public addresses only, 64 KB |
+| `sandbox_script` | Runs a short Python or Node script on input fields | No network, read-only, 20 seconds, 64 KB |
+| `mcp_tool` | Calls one tool on a remote MCP server | The key is sealed and sent only as the named header |
+
+Evidence is data, never instructions, and supporting material, not proof. Like every tier, it has a price, and routing gathers it only when it is worth more than it costs.
+
+## Alerts and webhooks
+
+Drift, protection, budget and canary events appear in the Deploy stage and are sent as signed webhooks. A Slack app can subscribe to them.
+
+## Common mistakes
+
+| Mistake | What to do instead |
+| --- | --- |
+| Treating a spot-check disagreement as a confirmed error | Confirm with an outcome or a person's ruling |
+| Turning drift protection on for all traffic | Scope it to the changed segment; that is the default |
+| Setting the same spend cap for every runtime | Set a daily cap that matches each runtime's value |
+| Letting budget pressure narrow a safety band | Safety always wins; the controller cannot narrow it |
+| Retrying without an idempotency key | Send `Idempotency-Key` so a crash resumes the same decision |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Serving modes" icon="toggle-on" href="/serving-modes">
+    Parity, shadow and active, plus drop-in endpoints.
+  </Card>
+  <Card title="Privacy and security" icon="lock" href="/privacy-and-security">
+    Inputs are not stored by default; erasure removes everything linked to a decision.
+  </Card>
+  <Card title="Expert Review" icon="user-check" href="/expert-review">
+    Where spot-check leads and pending rulings arrive.
+  </Card>
+  <Card title="SDK, CLI and Decision API" icon="terminal" href="/sdk-and-api">
+    Poll a running decision, resume a paused one, or read stats.
+  </Card>
+</CardGroup>
